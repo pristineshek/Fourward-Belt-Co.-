@@ -293,7 +293,7 @@ function seed(){
     {id:'S6', name:'Gulf Coast Plastics',  supplies:'Ratchet tracks',        contact:'Marcus Reed', phone:'801-555-0106', email:'marcus.reed@gmail.com', lead:12, terms:'Net 30'},
   ];
   const items = [];
-  const comp = (sku,name,cost,sup,unit='ea') => items.push({sku,name,type:'Component',unit,cost,price:0,reorder:50,supplier:sup});
+  const comp = (sku,name,cost,sup,unit='ea') => items.push({sku,name,type:'Component',unit,cost,price:Math.round(cost*200)/100,reorder:50,supplier:sup});
   // Leather straps (4)
   comp('LS-MW-BLK',"Men's Wide Leather Strap, Black",8,'S1');
   comp('LS-MW-BRN',"Men's Wide Leather Strap, Brown",8,'S1');
@@ -685,11 +685,12 @@ inventory(){
     <div><label>Search</label><input value="${esc(f.q)}" placeholder="SKU or name" oninput="invSearch(this.value)" id="invQ"></div>
     <div><label>Type</label><select onchange="invFilter.type=this.value;render()">${['All','Component','Finished'].map(t=>`<option ${t===f.type?'selected':''}>${t}</option>`).join('')}</select></div>
   </div></div>
-  <div class="card"><div class="tbl-wrap">${table(['SKU','Item','Unit',...db.locations.map(l=>({n:l.id})),{n:'Total'},'Status'],
-    rows.map(i=>{const t=totalOnHand(i.sku);return [i.sku,i.name,i.unit,...db.locations.map(l=>({n:onHand(i.sku,l.id)})),{n:t},
-      {h: (t<=0||db.locations.some(l=>onHand(i.sku,l.id)<0))?`<span class="pill bad">Backordered</span><div class="muted" style="font-size:11px">Est. available ${estAvail(i.sku)}</div>`
+  <div class="card"><div class="tbl-wrap">${table(['SKU','Item','Unit',...db.locations.map(l=>({n:l.id})),{n:'Total'},{n:'Committed'},{n:'Backordered'},'Status'],
+    rows.map(i=>{const t=totalOnHand(i.sku), c=committedQty(i.sku), bo=Math.max(0,c-Math.max(0,t))+db.locations.reduce((a,l)=>a+Math.max(0,-onHand(i.sku,l.id)),0);
+      return [i.sku,i.name,i.unit,...db.locations.map(l=>({n:onHand(i.sku,l.id)})),{n:t},{n:c||'—'},{h:bo?`<div style="text-align:right;color:var(--bad);font-weight:600">${fmtN(bo)}</div>`:'<div style="text-align:right">—</div>'},
+      {h: (bo>0||t<=0)?`<span class="pill bad">Backordered</span><div class="muted" style="font-size:11px">Est. available ${estAvail(i.sku)}</div>`
         : t<i.reorder?`<span class="pill warn">Reorder</span><div class="muted" style="font-size:11px">Lead time ${leadDays(i)} days</div>`:'<span class="pill ok">OK</span>'}]}))}</div>
-    <div class="muted" style="font-size:12px;margin-top:8px">Backordered = sold or promised beyond stock. Estimated available date = the earliest open PO (or work order) for that item, otherwise today + its lead time.</div></div>
+    <div class="muted" style="font-size:12px;margin-top:8px">Committed = promised on open sales orders (finished goods) or needed by planned work orders (components). Backordered = committed or sold beyond what's on hand. Estimated available date = the earliest open PO (or work order) for that item, otherwise today + its lead time.</div></div>
   <div class="card"><h2>Transfer between locations</h2><div class="row">
     ${scanBox('#trSku')}<div style="flex:2"><label>Item</label><select id="trSku" onchange="trForm.sku=this.value">${opts(db.items,'sku',i=>i.sku+' — '+i.name,trForm.sku)}</select></div>
     <div><label>From</label><select id="trFrom" onchange="trForm.from=this.value">${opts(db.locations,'id',l=>l.name,trForm.from)}</select></div>
@@ -725,8 +726,10 @@ production(){
     ${(()=>{const sku=woForm.sku||finished[0].sku, parts=db.boms[sku]||[], q=woForm.qty;
       return `<h2 style="font-size:14px;margin-top:14px">Bill of materials: ${esc(item(sku).name)} × ${q}</h2>`+table(['Component',{n:'Per unit'},{n:'Needed'},{n:'Houston on hand'},{n:'Unit cost'},{n:'Cost'},''],
         parts.map(p=>{const need=p.qty*q, oh=onHand(p.sku,'HOU');return [item(p.sku).name,{n:p.qty+' '+item(p.sku).unit},{n:need+' '+item(p.sku).unit},{n:oh},{n:money(item(p.sku).cost)},{n:money(need*item(p.sku).cost)},{h:oh<need?'<span class="pill bad">Short</span>':'<span class="pill ok">OK</span>'}];})
-        .concat([[ {h:'<b>Rolled-up cost</b>'},'','','','',{n:money(unitCost(sku)*q)},{h:`<span class="muted">${money(unitCost(sku))}/unit</span>`}]]));})()}
-    <div class="muted" style="font-size:12px;margin-top:6px">Parts come out of Houston once, when the order is released. Finished goods go to the location you pick, at the rolled-up cost.</div></div>
+        .concat([[ 'Parts subtotal','','','','',{n:money(matCost(sku)*q)},{h:`<span class="muted">${money(matCost(sku))}/unit</span>`}],
+          [ 'Labor & overhead','','','','',{n:money((item(sku).conv||0)*q)},{h:`<span class="muted">${money(item(sku).conv||0)}/unit</span>`}],
+          [ {h:'<b>Standard cost</b>'},'','','','',{h:`<div style="text-align:right"><b>${money(unitCost(sku)*q)}</b></div>`},{h:`<span class="muted">${money(unitCost(sku))}/unit</span>`}]]));})()}
+    <div class="muted" style="font-size:12px;margin-top:6px">Parts come out of Houston once, when the order is released. Finished goods go to the location you pick, at standard cost: parts issued + labor & overhead.</div></div>
   ${holds.length? `<div class="card"><h2>Quality holds</h2><div class="muted" style="margin-bottom:8px">Units held for rework. Held units can't be sold until they pass.</div>
     <table><tr><th>Work order</th><th>Item</th><th>Station</th><th class="n">Held</th><th>Reason</th><th></th></tr>
     ${holds.map(({w,o})=>`<tr><td>${esc(w.id)}</td><td>${esc(item(w.sku).name)}</td><td>${esc(o.wc)} ${esc(stName(o.wc))}</td><td class="n">${o.hold}</td><td>${esc(o.lastReason||'')}</td>
@@ -744,7 +747,7 @@ production(){
     <div style="max-width:180px"><label>From</label><input type="date" value="${esc(rptFrom)}" onchange="rptFrom=this.value;render()"></div>
     <div style="max-width:180px"><label>To</label><input type="date" value="${esc(rptTo)}" onchange="rptTo=this.value;render()"></div>
     <div class="muted" style="font-size:12px;align-self:center">Work orders created in this range.</div></div>
-    ${list.length? `<div class="tbl-wrap">${table(['WO','Item','Status',{n:'Planned'},{n:'Good'},{n:'Rework'},{n:'Scrap'},'Started','Finished',{n:'Std min'},{n:'Actual min'},{n:'Material issued'},{n:'Cost / good unit'},'On time'],list)}</div>`:'<span class="muted">No work orders in this range.</span>'}
+    ${list.length? `<div class="tbl-wrap">${table(['WO','Item','Status',{n:'Planned'},{n:'Good'},{n:'Rework'},{n:'Scrap'},'Started','Finished',{n:'Std min'},{n:'Actual min'},{n:'Parts issued'},{n:'Labor & overhead'},{n:'Total cost'},{n:'Cost / good unit'},'On time'],list)}</div>`:'<span class="muted">No work orders in this range.</span>'}
     <h2 style="margin-top:18px">Quality by reason code</h2>${prodByReason()}
     <div class="muted" style="font-size:12px;margin-top:8px">First-pass yield = good units that never needed rework ÷ units finished or scrapped. Scrap rate = units scrapped ÷ units released. On-time = completed on or before due date ÷ completed orders.</div></div>`;
 },
@@ -954,10 +957,10 @@ items(){ return `<h1>Items & BOMs</h1><div class="sub">${db.items.length} items:
     db.items.map(i=>[i.sku,i.name,i.type,{n:i.type==='Component'?money(i.cost):money(matCost(i.sku))},
       {h:i.type==='Component'?'':`<input type="number" min="0" step="0.5" style="width:80px;text-align:right" value="${i.conv||0}" onchange="item('${i.sku}').conv=Math.max(0,+this.value||0);save();render()">`},
       {n:money(unitCost(i.sku))},
-      {h:i.type==='Component'?'—':`<input type="number" min="0" step="1" style="width:80px;text-align:right" value="${i.price}" onchange="item('${i.sku}').price=Math.max(0,+this.value||0);save();render()">`},{n:i.reorder},
+      {h:`<input type="number" min="0" step="${i.type==='Component'?'0.01':'1'}" style="width:80px;text-align:right" value="${i.price}" onchange="item('${i.sku}').price=Math.max(0,+this.value||0);save();render()">`},{n:i.reorder},
       {h:`<input type="number" min="0" style="width:70px;text-align:right" value="${leadDays(i)}" onchange="item('${i.sku}').lead=Math.max(0,Math.floor(+this.value||0));save();render()">`},
       {h:db.boms[i.sku]? db.boms[i.sku].map(p=>`${p.qty} ${item(p.sku).unit} ${esc(item(p.sku).name)}`).join('<br>'):''}]))}</div>
-    <div class="muted" style="font-size:12px;margin-top:8px">Component lead time defaults to its supplier's quoted lead time; finished items default to 2 days to build. Lead times drive estimated available dates and order-by dates. Standard cost = parts from the bill of materials + labor & overhead; it is what COGS, inventory value and work-order cost use. Past sales keep the cost they were recorded at.</div></div>`; },
+    <div class="muted" style="font-size:12px;margin-top:8px">Component lead time defaults to its supplier's quoted lead time; finished items default to 2 days to build. Lead times drive estimated available dates and order-by dates. Standard cost = parts from the bill of materials + labor & overhead; COGS, inventory value and work-order cost all use it. Component price = replacement-part list price (2× cost by default, editable). Past sales keep the cost they were recorded at.</div></div>`; },
 
 labels(){
   const list=labelType==='Stations'? STATIONS.map(x=>({sku:'WC-'+x.id,name:x.id+' '+x.name+' (station sign)'}))
@@ -1430,9 +1433,9 @@ function releaseWO(id){
   const parts=db.boms[w.sku], short=parts.filter(p=>onHand(p.sku,'HOU')<p.qty*w.qty);
   if(short.length){ flash={bad:true,text:'Not enough parts in Houston: '+short.map(p=>`${p.sku} (need ${p.qty*w.qty}, have ${onHand(p.sku,'HOU')})`).join(', ')}; return render(); }
   parts.forEach(p=>moveStock(p.sku,'HOU',-p.qty*w.qty));               // issued exactly once
-  w.matCost=round2(parts.reduce((a,p)=>a+unitCost(p.sku)*p.qty,0)*w.qty);
+  w.matCost=round2(parts.reduce((a,p)=>a+unitCost(p.sku)*p.qty,0)*w.qty); w.convCost=round2((item(w.sku).conv||0)*w.qty);
   w.status='Released'; w.released=nowISO(); w.ops[0].qtyIn=w.qty; w.events.push({t:nowISO(),e:'released'});
-  save(); flash={text:`${w.id} released. Issued parts worth ${money(w.matCost)} from Houston.`}; render();
+  save(); flash={text:`${w.id} released. Issued parts worth ${money(w.matCost)} from Houston; labor & overhead applied ${money(w.convCost)}; total ${money(woCost(w))} (standard cost).`}; render();
 }
 function cancelWO(id){ const w=db.work_orders.find(x=>x.id===id); if(w.status!=='Planned') return; w.status='Cancelled'; save(); render(); }
 function sfScan(v){
@@ -1482,7 +1485,9 @@ function checkComplete(w){
   const last=w.ops[w.ops.length-1], fin=last.good+last.reworkPassed, scr=w.ops.reduce((a,o)=>a+o.scrap,0);
   if(fin+scr>=w.qty && !w.ops.some(o=>o.hold>0)){ w.status='Completed'; w.completed=nowISO(); }
 }
-function woScrapCost(w){ return w.qty? round2(w.matCost/w.qty*w.ops.reduce((a,o)=>a+o.scrap,0)) : 0; }
+const woConv=w=> w.convCost!=null? w.convCost : (w.matCost? round2((item(w.sku)?.conv||0)*w.qty) : 0);   // labor & overhead applied
+const woCost=w=> round2((w.matCost||0)+woConv(w));                                                      // parts + labor & overhead = standard cost × qty
+function woScrapCost(w){ return w.qty? round2(woCost(w)/w.qty*w.ops.reduce((a,o)=>a+o.scrap,0)) : 0; }
 function prodMetrics(){
   const ws=db.work_orders.filter(w=>w.released);
   const good=ws.reduce((a,w)=>{const l=w.ops[w.ops.length-1];return a+l.good+l.reworkPassed;},0);
@@ -1499,7 +1504,7 @@ function woReportRows(){
     const proc=o=>o.good+o.rework+o.scrap, std=w.ops.reduce((a,o)=>a+o.std*proc(o),0), act=w.ops.reduce((a,o)=>a+o.minutes,0);
     const first=w.ops.map(o=>o.start).filter(Boolean).sort()[0];
     return [w.id,item(w.sku).name,w.status,{n:w.qty},{n:good},{n:rew},{n:scr},fmtTime(first),fmtTime(w.completed),{n:std.toFixed(1)},{n:act.toFixed(1)},
-      {n:money(w.matCost)},{n:good?money(w.matCost/good):'—'},w.status==='Completed'?(w.completed.slice(0,10)<=w.due?'Yes':'Late'):''];
+      {n:money(w.matCost)},{n:money(woConv(w))},{n:money(woCost(w))},{n:good?money(woCost(w)/good):'—'},w.status==='Completed'?(w.completed.slice(0,10)<=w.due?'Yes':'Late'):''];
   });
 }
 
@@ -1668,7 +1673,7 @@ function addHistory(){
       const op={wc:x.id,std:ROUTING_STD[fam][x.id],status:'Done',qtyIn:inQ,good,rework:rew,reworkPassed:rew,scrap:scr,hold:0,start:t0.toISOString(),end:t1.toISOString(),runStart:null,minutes:(t1-t0)/60000,lastReason:why};
       inQ=good+rew; return op; });
     wos.push({id:nextId('WO-'),sku,qty,due:addDays(created,rnd()<.92?7:2),loc:'HOU',status:'Completed',created,createdAt:created+'T14:00:00Z',released:created+'T14:30:00Z',
-      completed:ops.at(-1).end,matCost:round2(unitCost(sku)*qty),ops,events:ev,history:true}); }
+      completed:ops.at(-1).end,matCost:round2(matCost(sku)*qty),convCost:round2((item(sku).conv||0)*qty),ops,events:ev,history:true}); }
   wos.sort((p,q)=>p.created<q.created?-1:1);
   db.sales=sales.concat(db.sales); db.returns=rets.concat(db.returns||[]); db.purchase_orders=pos.concat(db.purchase_orders);
   db.adjustments=adj.concat(db.adjustments); db.work_orders=wos.concat(db.work_orders||[]); db.history_v=4; db.seq=Math.max(db.seq,10000);
@@ -1847,6 +1852,9 @@ let cart={store:null,lines:[]}, pickFilter='Open';
 const openOrders=()=>(db.orders||[]).filter(o=>['Placed','Ready'].includes(o.status));
 /* Available = on hand minus what open orders at that store already claim */
 const reserved=(sku,store)=>openOrders().filter(o=>o.store===store).reduce((a,o)=>a+o.lines.filter(l=>l.sku===sku).reduce((b,l)=>b+l.qty,0),0);
+const committedQty=sku=>{ const it=item(sku); if(!it) return 0;
+  if(it.type==='Finished') return openOrders().reduce((a,o)=>a+o.lines.filter(l=>l.sku===sku).reduce((b,l)=>b+l.qty,0),0);
+  return db.work_orders.filter(w=>w.status==='Planned').reduce((a,w)=>a+(db.boms[w.sku]||[]).filter(p=>p.sku===sku).reduce((b,p)=>b+p.qty*w.qty,0),0); };
 const available=(sku,store)=>Math.max(0,onHand(sku,store)-reserved(sku,store));
 function shortages(o){ return o.lines.map(l=>({sku:l.sku,need:l.qty-onHand(l.sku,o.store)})).filter(x=>x.need>0); }
 function statusPill(st){ const c={Placed:'info',Ready:'warn','Picked up':'ok',Fulfilled:'ok',Closed:'info',Sent:'warn',Received:'ok',Cancelled:'bad',Planned:'info',Released:'warn','In progress':'warn',Completed:'ok'}[st]||'info'; return `<span class="pill ${c}">${esc(st)}</span>`; }
@@ -2266,12 +2274,13 @@ function render(){
 window.addEventListener('hashchange',()=>{lastReceipt=null;viewReceipt=null;render();});
 (async()=>{
   showLoader('Loading…');
+  await cloudStart();   // shared data first, so the upgrade steps below also apply to it
   if(!db.users){ await initUsers(); save(); }
   db.returns ||= []; db.orders ||= []; db.transfers ||= []; db.work_orders ||= [];
   db.reason_codes ||= defaultReasonCodes(); db.settings ||= defaultSettings();
+  db.items.forEach(i=>{ if(i.type==='Component'&&!i.price) i.price=round2((i.cost||0)*2); });   // older data: give components a price
   db.orders.forEach(o=>{ if(o.status==='Picked up') o.status='Fulfilled'; });
   db.purchase_orders.forEach(p=>{ if(p.status==='Open') p.status='Sent'; if(p.status==='Received'&&p.qtyReceived==null) p.qtyReceived=p.qty; });
-  await cloudStart();
   if(!db.history_v){ addHistory(); save(); }
   try{ const e=sessionStorage.getItem(SESSION_KEY); if(e && db.users.some(u=>u.email===e)) session={email:e}; }catch(e){}
   await wait(700); render(); hideLoader();
