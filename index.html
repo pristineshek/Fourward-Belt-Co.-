@@ -755,12 +755,12 @@ inventory(){
   let rows = db.items.filter(i=>(f.type==='All'||i.type===f.type) && (i.sku+i.name).toLowerCase().includes(f.q.toLowerCase()));
   if(isStore) rows=rows.filter(i=>i.type==='Finished');   // stores only carry finished goods
   const sh=isStore? storeShare() : null, plan=isStore? Object.fromEntries(fgPlan().map(r=>[r.i.sku,r])) : null;
-  const locView= L? `<div class="card">${isStore?`<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px;flex-wrap:wrap"><span class="muted" style="font-size:13px">Shelf runs short when open orders claim the stock. Restock tops ${esc(L.name)} up to open orders + normal shelf stock from Houston.</span><button class="sm" onclick="restockBtn('${L.id}')">Restock from Houston</button></div>`:''}<div class="tbl-wrap">${table(['SKU','Item','Unit',{n:'On hand'},...(isStore?[{n:'On open orders'},{n:'Available'},{n:'Store safety stock'}]:[{n:'Committed'},{n:'Reorder point'}]),{n:'Value at cost'},'Status'],
+  const locView= L? `<div class="card">${isStore?`<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px;flex-wrap:wrap"><span class="muted" style="font-size:13px">Shelf runs short when open orders claim the stock. Restock tops ${esc(L.name)} up to open orders + normal shelf stock from Houston.</span><button class="sm" onclick="restockBtn('${L.id}')">Restock from Houston</button></div>`:''}<div class="tbl-wrap">${table(['SKU','Item','Unit',{n:'On hand'},...(isStore?[{n:'On open orders'},{n:'Available'},{n:'Store safety stock'}]:[{n:'Committed'},{n:'Reorder point'}]),{n:'Value at cost'},...(isStore?[]:['Est. available (lead time)']),'Status'],
       rows.map(i=>{ const oh=onHand(i.sku,L.id), val=Math.max(0,oh)*unitCost(i.sku);
         if(isStore){ const res=reserved(i.sku,L.id), av=oh-res, ss=Math.ceil((plan[i.sku]?.ss||0)*sh[i.sku][L.id]);
           return [i.sku,i.name,i.unit,{n:oh},{n:res||'—'},{n:av},{n:ss},{n:money(val)},{h: av<0?'<span class="pill bad">Short for orders</span><div class="muted" style="font-size:11px">Transfer from Houston</div>' : oh<=0?'<span class="pill bad">Out</span>' : av<ss?'<span class="pill warn">Low · restock from Houston</span>':'<span class="pill ok">OK</span>'}]; }
         const c=committedQty(i.sku), rop=i.type==='Finished'? (fgPlan().find(r=>r.i.sku===i.sku)?.rop||0) : i.reorder;
-        return [i.sku,i.name,i.unit,{n:oh},{n:c||'—'},{n:rop},{n:money(val)},{h: oh<=0?'<span class="pill bad">Out</span>' : oh<rop?'<span class="pill warn">Reorder</span>':'<span class="pill ok">OK</span>'}]; }))}</div>
+        return [i.sku,i.name,i.unit,{n:oh},{n:c||'—'},{n:rop},{n:money(val)},etaCell(i.sku),{h: oh<=0?'<span class="pill bad">Out</span>' : oh<rop?'<span class="pill warn">Reorder</span>':'<span class="pill ok">OK</span>'}]; }))}</div>
       <div class="muted" style="font-size:12px;margin-top:8px">${isStore? 'Retail stores only carry finished goods. Available = on hand − units promised to open pickup orders at this store. Store safety stock = the item\'s safety stock × this store\'s share of its sales (last 90 days).' : 'Houston holds all components (raw materials) and the finished-goods warehouse stock that refills the stores.'}</div></div>` : '';
   return `<h1>Inventory</h1><div class="sub">On hand by item and location: Houston is the warehouse + assembly plant, Louisville and Oklahoma City are retail stores.</div>
   <div class="grid g4" style="grid-template-columns:repeat(auto-fit,minmax(220px,1fr))">${db.locations.map(l=>{ const fin=db.items.filter(i=>i.type==='Finished'), comp=db.items.filter(i=>i.type==='Component');
@@ -775,12 +775,12 @@ inventory(){
     <div><label>Type</label><select onchange="invFilter.type=this.value;render()">${['All','Component','Finished'].map(t=>`<option ${t===f.type?'selected':''}>${t}</option>`).join('')}</select></div>
   </div></div>
   ${locView}
-  ${L?'':`<div class="card"><div class="tbl-wrap">${table(['SKU','Item','Unit',...db.locations.map(l=>({n:l.id})),{n:'Total'},{n:'Committed'},{n:'Backordered'},'Status'],
+  ${L?'':`<div class="card"><div class="tbl-wrap">${table(['SKU','Item','Unit',...db.locations.map(l=>({n:l.id})),{n:'Total'},{n:'Committed'},{n:'Backordered'},'Est. available (lead time)','Status'],
     rows.map(i=>{const t=totalOnHand(i.sku), c=committedQty(i.sku), bo=Math.max(0,c-Math.max(0,t))+db.locations.reduce((a,l)=>a+Math.max(0,-onHand(i.sku,l.id)),0);
-      return [i.sku,i.name,i.unit,...db.locations.map(l=>({n:onHand(i.sku,l.id)})),{n:t},{n:c||'—'},{h:bo?`<div style="text-align:right;color:var(--bad);font-weight:600">${fmtN(bo)}</div>`:'<div style="text-align:right">—</div>'},
+      return [i.sku,i.name,i.unit,...db.locations.map(l=>({n:onHand(i.sku,l.id)})),{n:t},{n:c||'—'},{h:bo?`<div style="text-align:right;color:var(--bad);font-weight:600">${fmtN(bo)}</div>`:'<div style="text-align:right">—</div>'},etaCell(i.sku),
       {h: (bo>0||t<=0)?`<span class="pill bad">Backordered</span><div class="muted" style="font-size:11px">Est. available ${estAvail(i.sku)}</div>`
         : t<i.reorder?`<span class="pill warn">Reorder</span><div class="muted" style="font-size:11px">Lead time ${leadDays(i)} days</div>`:'<span class="pill ok">OK</span>'}]}))}</div>
-    <div class="muted" style="font-size:12px;margin-top:8px">Committed = promised on open sales orders (finished goods) or needed by planned work orders (components). Backordered = committed or sold beyond what's on hand. Estimated available date = the earliest open PO (or work order) for that item, otherwise today + its lead time.</div></div>`}
+    <div class="muted" style="font-size:12px;margin-top:8px">Committed = promised on open sales orders (finished goods) or needed by planned work orders (components). Backordered = committed or sold beyond what's on hand. Estimated available date = the earliest open PO (or work order) for that item, otherwise today + its lead time. Est. available: if a PO or work order is open, its quantity and date (PO expected date = order date + supplier lead time; overdue ones are red). If nothing is on order, the date it would be available if ordered today: components = today + supplier lead time; finished goods = today + build time, waiting first for any part Houston is short of.</div></div>`}
   <div class="card"><h2>Transfer between locations</h2><div class="row">
     ${scanBox('#trSku')}<div style="flex:2"><label>Item</label><select id="trSku" onchange="trForm.sku=this.value">${opts(db.items,'sku',i=>i.sku+' — '+i.name,trForm.sku)}</select></div>
     <div><label>From</label><select id="trFrom" onchange="trForm.from=this.value">${opts(db.locations,'id',l=>l.name,trForm.from)}</select></div>
@@ -2680,6 +2680,27 @@ function lineEta(sku,qty,store,ignoreSelf=0){
   if(qty<=s) return {when:addDays(today(),1),how:'store'};
   if(qty<=s+h) return {when:addDays(today(),SHIP_DAYS),how:'houston'};
   return {when:backorderEta(sku,qty-s-h),how:'backorder'};
+}
+/* Incoming supply for an item: open POs (components) or open work orders (finished goods), soonest first */
+function incoming(sku){
+  const po=db.purchase_orders.filter(p=>p.sku===sku&&p.status==='Sent').map(p=>({qty:p.qty-(p.qtyReceived||0),date:p.expected,ref:p.id,late:p.expected<today(),src:sup(p.supplier)?.name||''})).filter(x=>x.qty>0);
+  const wo=db.work_orders.filter(w=>w.sku===sku&&['Pending approval','Planned','Released','In progress'].includes(w.status)).map(w=>({qty:w.qty-(w.ops.at(-1).good+w.ops.at(-1).reworkPassed),date:w.due,ref:w.id,late:w.due<today(),src:w.status}));
+  return po.concat(wo).filter(x=>x.qty>0).sort((a,b)=>a.date<b.date?-1:1);
+}
+/* If nothing is on order: when it would be available if ordered/built today (supplier lead time, or build time + any part lead time) */
+function etaIfToday(sku){
+  const i=item(sku); if(!i) return null;
+  if(i.type==='Component'){ const s=sup(i.supplier), lead=leadDays(i); return {date:addDays(today(),lead),why:`${lead}-day lead · ${s?.name||'no supplier'}`}; }
+  let start=today(), wait=null;
+  (db.boms[sku]||[]).forEach(p=>{ if(onHand(p.sku,'HOU')>=p.qty) return; const po=db.purchase_orders.filter(x=>x.sku===p.sku&&x.status==='Sent').map(x=>x.expected).sort()[0];
+    const d=po&&po>today()? po : addDays(today(),leadDays(item(p.sku))); if(d>start){ start=d; wait=p.sku; } });
+  const b=leadDays(i); return {date:addDays(start,b),why:`${b}-day build${wait?` after ${wait} arrives`:''} in Houston`};
+}
+function etaCell(sku){
+  const L=incoming(sku);
+  if(!L.length){ const e=etaIfToday(sku); return {h: e? `<div style="white-space:nowrap"><span class="muted" style="font-size:11px">If ordered today</span><br><b>${fmtDay(e.date)}</b> <span class="muted" style="font-size:11px">(${esc(e.why)})</span></div>` : '<span class="muted">—</span>'}; }
+  const n=L[0], more=L.length>1? ` <span class="muted">+${L.length-1} more</span>`:'' , tot=L.reduce((a,x)=>a+x.qty,0);
+  return {h:`<div style="white-space:nowrap"><b>${fmtN(tot)}</b> coming<br><span style="font-size:11px;color:${n.late?'var(--bad)':'var(--muted)'}">next ${fmtN(n.qty)} ${n.late?'overdue since':'by'} ${esc(n.date)} · ${esc(n.ref)}</span>${more}</div>`};
 }
 /* Backorder ready date: open work order → its due date; otherwise build in Houston (2 days),
    waiting first for any short parts (open PO date or supplier lead time); then ~3 days to ship to the store. */
