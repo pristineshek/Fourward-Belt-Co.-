@@ -726,6 +726,10 @@ returns(){
     <div style="flex:0"><button onclick="loadReturn($('#retScan').value)">Find</button></div></div></div>
   ${x? `<div class="card"><h2>Receipt ${esc(x.id)} · ${esc(loc(x.store).name)} · ${esc(x.date)}</h2>
     <div class="muted" style="margin-bottom:10px">Customer: ${esc(db.customers.find(c=>c.id===x.customer)?.name||'')}${x.discount?` · Discount on this sale: ${money(x.discount)} (refunds are reduced to match)`:''}</div>
+    <div class="row" style="align-items:flex-end;margin-bottom:10px;background:var(--ivory);border:1px solid var(--line);border-radius:8px;padding:10px">
+      <div style="flex:2"><label>Reason for all lines</label><select id="rcAll">${reasonOpts('return')}</select></div>
+      <div style="flex:2"><label>Exchange all for</label><select id="rxAll"><option value="">— Refund only —</option>${db.items.filter(z=>z.type==='Finished').map(z=>`<option value="${z.sku}">${esc(z.name)} (${money(z.price)})</option>`).join('')}</select></div>
+      <div style="flex:0;white-space:nowrap"><button class="ghost" onclick="retFillAll()">Apply to all lines</button> <button class="ghost" onclick="retQtyAll()">Return everything</button></div></div>
     <table><tr><th>Item</th><th class="n">Refund each</th><th class="n">Sold</th><th class="n">Already returned</th><th class="n">Return qty</th><th>Reason (required)</th><th>Exchange for</th></tr>
     ${x.lines.map((l,i)=>{const left=l.qty-returnedQty(x.id,l.sku);return `<tr><td>${esc(item(l.sku).name)}</td><td class="n">${money(l.price*(1-ratio))}</td>
       <td class="n">${l.qty}</td><td class="n">${l.qty-left}</td>
@@ -1028,6 +1032,7 @@ settings(){
 },
 
 financials(){
+  if(finTab==='payments') return `<h1>Financials</h1><div class="sub">Live from every sale, return, work order and adjustment in the system.</div>${finTabs()}${supPayView()}`;
   const allT=totals(), fs=db.sales.filter(x=>(!finFrom||x.date>=finFrom)&&(!finTo||x.date<=finTo)), fr=(db.returns||[]).filter(x=>(!finFrom||x.date>=finFrom)&&(!finTo||x.date<=finTo));
   const ranged=finFrom||finTo, t=ranged? totals(fs,fr,(db.work_orders||[]).filter(w=>w.completed&&(!finFrom||w.completed.slice(0,10)>=finFrom)&&(!finTo||w.completed.slice(0,10)<=finTo))) : allT, inv=invValue(), f=finishedAnnualDemandFactor(), annCogs=allT.cogs*(f||0), turn=inv&&f? annCogs/inv : null;
   const gm=t.rev? t.profit/t.rev : null;
@@ -1036,7 +1041,7 @@ financials(){
     return [l.name,{n:fs.filter(x=>x.store===l.id).length},{n:money(st.gross)},{n:money(st.refunds)},{n:money(st.rev)},{n:money(st.tax)}]});
   const line=(l,v,why,cls='')=>`<tr class="${cls}"><td>${l}<div class="muted" style="font-size:11px">${why}</div></td><td class="n">${v}</td></tr>`;
   const qr=(a,b,l)=>`<button class="ghost sm" onclick="finFrom='${a}';finTo='${b}';render()">${l}</button>`, ld=today(), m0=ld.slice(0,8)+'01', pm=addDays(m0,-1);
-  return `<h1>Financials</h1><div class="sub">Live from every sale, return, work order and adjustment in the system.</div>
+  return `<h1>Financials</h1><div class="sub">Live from every sale, return, work order and adjustment in the system.</div>${finTabs()}
   <div class="card"><div class="row">
     ${(()=>{ const yrs=[...new Set(db.sales.map(x=>x.date.slice(0,4)))].sort().reverse(), y=finFrom&&finTo&&finFrom.slice(0,4)===finTo.slice(0,4)? finFrom.slice(0,4) : '';
       const mo=y&&finFrom.slice(5)!=='01-01'||y&&finTo.slice(5)!=='12-31'? (finFrom.slice(8)==='01'&&finFrom.slice(0,7)===finTo.slice(0,7)? finFrom.slice(5,7) : 'x') : '';
@@ -1245,6 +1250,11 @@ myreturns(){
     ${x?`<div style="flex:2"><label>Item</label><select onchange="rrDraft.sku=this.value;rrSetN(0)"><option value="">Choose an item…</option>${x.lines.filter(l=>rrLeft(x,l.sku)>0).map(l=>`<option value="${l.sku}" ${l.sku===d.sku?'selected':''}>${esc(item(l.sku).name)} (bought ${l.qty})</option>`).join('')}</select></div>`:''}
     ${line?`<div style="max-width:160px"><label>How many?</label><select onchange="rrSetN(+this.value)"><option value="0">Choose…</option>${[...Array(left)].map((_,k)=>`<option value="${k+1}" ${d.n===k+1?'selected':''}>${k+1}</option>`).join('')}</select></div>`:''}</div>
     ${!mine.length?'<div class="muted" style="margin-top:10px">You have no purchases that can be returned.</div>':''}
+    ${line&&d.n>1? `<div class="row" style="align-items:flex-end;margin-top:14px;background:var(--ivory);border:1px solid var(--line);border-radius:8px;padding:10px">
+      <div><label>Same for all ${d.n} belts</label><select id="rrAllAct"><option value="refund">Return for refund</option><option value="exchange">Exchange for another belt</option></select></div>
+      <div style="flex:2"><label>Reason</label><select id="rrAllWhy">${reasonOpts('return')}</select></div>
+      <div style="flex:2"><label>Exchange for (if exchanging)</label><select id="rrAllEx"><option value="">Choose a belt…</option>${fin.map(i=>`<option value="${i.sku}">${esc(i.name)} · ${money(i.price)}</option>`).join('')}</select></div>
+      <div style="flex:0"><button class="ghost" onclick="rrFillAll()">Apply to all</button></div></div>`:''}
     ${line&&d.n? `<table style="margin-top:14px"><tr><th>Belt</th><th>What would you like?</th><th>Reason</th><th>Exchange for</th><th class="n">Difference</th></tr>
       ${d.units.map((z,k)=>{ const diff=z.action==='exchange'&&z.exch? round2((item(z.exch).price-unit)*(1+x.taxRate)) : -round2(unit*(1+x.taxRate));
         return `<tr><td>#${k+1} · ${esc(item(line.sku).name)}</td>
@@ -1366,7 +1376,54 @@ function salesTable(list){
 }
 /* Money totals, net of returns. Returned items reverse revenue + COGS;
    damaged returns become a write-off (a loss). */
-let finFrom='', finTo='';
+let finFrom='', finTo='', finTab='overview', payF={sup:'all',status:'all',year:''};
+const finTabs=()=>`<div class="subtabs">${[['overview','Profit & loss'],['payments','Supplier payments']].map(([k,l])=>`<button class="${finTab===k?'on':''}" onclick="finTab='${k}';render()">${l}</button>`).join('')}</div>`;
+/* Supplier invoices: one per PO number, billed when goods are received. Due = received + payment terms. */
+function supInvoices(){
+  const g={};
+  db.purchase_orders.filter(p=>p.status!=='Cancelled'&&(p.received||p.qtyReceived)).forEach(p=>{ const s=sup(p.supplier), k=poNo(p), rec=p.received||p.firstReceived||p.date;
+    const x=g[k]=g[k]||{po:k,sup:s,date:rec,lines:[],amt:0,paid:true,paidDate:null};
+    x.lines.push(p); x.amt+=(p.qtyReceived??p.qty)*p.unitCost; if(rec>x.date) x.date=rec;
+    if(!p.paid) x.paid=false; else if(p.paidDate&&(!x.paidDate||p.paidDate>x.paidDate)) x.paidDate=p.paidDate; });
+  return Object.values(g).map(x=>{ const terms=termDays(x.sup?.terms||'Net 30'), due=addDays(x.date,terms);
+    const paidDate=x.paid? (x.paidDate||due) : null, days=paidDate? dDiff(paidDate,x.date) : null;   // older history has no pay date: assume paid on the due date
+    const status=x.paid? (paidDate<=due?'Paid on time':'Paid late') : due<today()?'Overdue':'Open';
+    return {...x,amt:round2(x.amt),terms,due,paidDate,days,status,daysLate:x.paid?Math.max(0,dDiff(paidDate,due)):Math.max(0,dDiff(today(),due))}; })
+    .sort((a,b)=>a.date<b.date?1:-1);
+}
+/* One-time: past payments had no date. Give each paid PO a realistic pay date: usually a few days before the due date, sometimes a little late. */
+function seedPayDates(){
+  let a=20261130>>>0; const rnd=()=>{a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};
+  const g={}; db.purchase_orders.filter(p=>p.paid&&!p.paidDate&&(p.received||p.firstReceived)).forEach(p=>(g[poNo(p)]=g[poNo(p)]||[]).push(p));
+  Object.values(g).forEach(L=>{ const s=sup(L[0].supplier), rec=L.map(p=>p.received||p.firstReceived).sort().at(-1), terms=termDays(s?.terms||'Net 30');
+    const off= rnd()<0.12? 1+Math.floor(rnd()*6) : -Math.floor(rnd()*8);   // ~12% paid 1–6 days late, the rest 0–7 days early
+    let d=addDays(rec,terms+off); if(d>today()) d=today(); L.forEach(p=>p.paidDate=d); });
+  db.payDates_v=1;
+}
+function supPayView(){
+  const all=supInvoices(), yrs=[...new Set(all.map(x=>x.date.slice(0,4)))].sort().reverse(), f=payF;
+  const list=all.filter(x=>(f.sup==='all'||x.sup?.id===f.sup)&&(f.status==='all'||(f.status==='unpaid'?!x.paid:x.status===f.status))&&(!f.year||x.date.startsWith(f.year)));
+  const open=all.filter(x=>!x.paid), over=open.filter(x=>x.status==='Overdue'), soon=open.filter(x=>x.due>=today()&&x.due<=addDays(today(),30));
+  const yr=today().slice(0,4), paidYr=all.filter(x=>x.paid&&x.paidDate.startsWith(yr));
+  const pill=st=>`<span class="pill ${st==='Paid on time'?'ok':st==='Paid late'?'warn':st==='Overdue'?'bad':'info'}">${st}</span>`;
+  const sumRows=db.suppliers.map(s=>{ const L=list.filter(x=>x.sup?.id===s.id), P=L.filter(x=>x.paid), O=L.filter(x=>!x.paid);
+    return [s.name,s.terms,{n:L.length},{n:money(L.reduce((a,x)=>a+x.amt,0))},{n:money(P.reduce((a,x)=>a+x.amt,0))},{n:money(O.reduce((a,x)=>a+x.amt,0))},
+      {h:`<div style="text-align:right;color:${O.some(x=>x.status==='Overdue')?'var(--bad)':'inherit'}">${money(O.filter(x=>x.status==='Overdue').reduce((a,x)=>a+x.amt,0))}</div>`},
+      {n:P.length?(P.reduce((a,x)=>a+x.days,0)/P.length).toFixed(1)+' d':'—'},{n:P.length?pct(P.filter(x=>x.status==='Paid on time').length/P.length):'—'}]; }).filter(r=>r[2].n);
+  const sel=(k,arr)=>`<select onchange="payF.${k}=this.value;render()">${arr.map(([v,t])=>`<option value="${v}" ${String(f[k])===v?'selected':''}>${esc(t)}</option>`).join('')}</select>`;
+  return `<div class="grid g4">${kpi('Owed to suppliers',money(open.reduce((a,x)=>a+x.amt,0)))}${kpi('Overdue',money(over.reduce((a,x)=>a+x.amt,0))+(over.length?` (${over.length})`:''))}${kpi('Due in next 30 days',money(soon.reduce((a,x)=>a+x.amt,0)))}${kpi('Paid in '+yr,money(paidYr.reduce((a,x)=>a+x.amt,0)))}</div>
+  <div class="card noprint"><div class="row">
+    <div style="max-width:240px"><label>Supplier</label>${sel('sup',[['all','All suppliers'],...db.suppliers.map(s=>[s.id,s.name])])}</div>
+    <div style="max-width:200px"><label>Status</label>${sel('status',[['all','All'],['unpaid','Unpaid (open + overdue)'],['Overdue','Overdue'],['Open','Open'],['Paid on time','Paid on time'],['Paid late','Paid late']])}</div>
+    <div style="max-width:150px"><label>Year received</label>${sel('year',[['','All years'],...yrs.map(y=>[y,y])])}</div></div></div>
+  <div class="card"><h2>By supplier</h2>${sumRows.length? table(['Supplier','Terms',{n:'Invoices'},{n:'Billed'},{n:'Paid'},{n:'Open'},{n:'Overdue'},{n:'Avg days to pay'},{n:'Paid on time'}],sumRows) : '<span class="muted">No invoices match.</span>'}
+    <div class="muted" style="font-size:12px;margin-top:8px">An invoice is created when a PO is received (amount = quantity received × unit cost). Due date = received date + the supplier's payment terms (Net 15/30/45/60). Avg days to pay = received → paid.</div></div>
+  <div class="card"><h2>Invoice detail ${list.length?`<span class="muted" style="font-family:var(--sans);font-size:12px">· ${list.length} invoice${list.length>1?'s':''}</span>`:''}</h2>${list.length? `<div class="tbl-wrap">${table(['PO / invoice','Supplier','Items','Received',{n:'Amount'},'Terms','Due','Paid',{n:'Days to pay'},'Status',''],
+    list.slice(0,150).map(x=>[x.po,x.sup?.name||'—',{h:x.lines.map(p=>`${fmtN(p.qtyReceived??p.qty)}× ${esc(p.sku)} @ ${money(p.unitCost)}`).join('<br>')},x.date,{n:money(x.amt)},`Net ${x.terms}`,
+      {h:`<span style="color:${x.status==='Overdue'?'var(--bad)':'inherit'}">${esc(x.due)}</span>`},x.paidDate||'—',{n:x.days==null?'—':x.days+' d'},
+      {h:pill(x.status)+(x.daysLate?`<div class="muted" style="font-size:11px">${x.daysLate} day${x.daysLate>1?'s':''} ${x.paid?'late':'past due'}</div>`:'')},
+      {h:x.paid?'':`<button class="sm" onclick="payPO('${x.po}')">Record payment</button>`}]))}</div>${list.length>150?'<div class="muted" style="font-size:12px">Showing the 150 most recent. Use the filters to narrow.</div>':''}` : '<span class="muted">No invoices match these filters.</span>'}</div>`;
+}
 function finSetYear(y){ finFrom=y? y+'-01-01' : ''; finTo=y? y+'-12-31' : ''; render(); }
 function finSetMonth(y,m){ if(!y) return; if(!m||m==='x') return finSetYear(y); finFrom=`${y}-${m}-01`; const e=new Date(+y,+m,0); finTo=`${y}-${m}-${String(e.getDate()).padStart(2,'0')}`; render(); }
 function totals(list=db.sales, rets=db.returns||[], woList=null){
@@ -3024,6 +3081,8 @@ function rrTotals(x,units){ const t=1+x.taxRate;
   const refund=round2(units.reduce((a,u)=>a+u.unit*t,0)), exch=round2(units.filter(u=>u.action==='exchange'&&u.exch).reduce((a,u)=>a+item(u.exch).price*t,0));
   return {refund,exch,net:round2(exch-refund)}; }
 function rrLinesHTML(r){ return r.units.map((u,k)=>`#${k+1} ${esc(item(u.sku).name)} → ${u.action==='exchange'?`exchange for <b>${esc(item(u.exch).name)}</b>`:'<b>refund</b>'} <span class="muted">(${esc(u.reason)})</span>`).join('<br>'); }
+function rrFillAll(){ const a=$('#rrAllAct').value, w=$('#rrAllWhy').value, x=$('#rrAllEx').value;
+  rrDraft.units=rrDraft.units.map(u=>({action:a,reason:w||u.reason,exch:a==='exchange'?(x||u.exch):''})); render(); }
 function rrSubmit(){
   const u=Auth.user(), d=rrDraft, x=db.sales.find(v=>v.id===d.saleId&&v.customer===u.customer), line=x?.lines.find(l=>l.sku===d.sku);
   if(!x||!line||!d.n){ flash={bad:true,text:'Pick a purchase, an item and how many.'}; return render(); }
@@ -3073,6 +3132,10 @@ function loadReturn(v){
   if(!x){ flash={bad:true,text:'No receipt "'+v+'" found.'}; retSale=null; } else retSale=x.id;
   if(location.hash!=='#returns'){ location.hash='returns'; } else render();
 }
+function retFillAll(){ const r=$('#rcAll').value, x=$('#rxAll').value; let n=0;
+  document.querySelectorAll('[id^="rc"]').forEach(el=>{ if(/^rc\d+$/.test(el.id)&&!el.disabled){ if(r) el.value=r; const ex=$('#rx'+el.id.slice(2)); if(ex&&!ex.disabled) ex.value=x; n++; } });
+  if(!r){ flash={bad:true,text:'Pick a reason to apply.'}; return render(); } }
+function retQtyAll(){ document.querySelectorAll('[id^="rq"]').forEach(el=>{ if(/^rq\d+$/.test(el.id)&&!el.disabled) el.value=el.max; }); }
 function processReturn(){
   const x=db.sales.find(v=>v.id===retSale), ratio=x.subtotal? x.discount/x.subtotal : 0;
   const lines=x.lines.map((l,i)=>{const rc=reasonCode($('#rc'+i).value);return {sku:l.sku,qty:Math.floor(+$('#rq'+i).value||0),reason:rc?.code||'',restock:!!rc?.restock,qf:!!rc?.qf,exch:$('#rx'+i).value,
@@ -3195,7 +3258,8 @@ window.addEventListener('hashchange',()=>{ if(location.hash==='#spc'){ sfTab='sp
   db.orders.forEach(o=>{ if(o.status==='Picked up') o.status='Fulfilled'; });
   db.purchase_orders.forEach(p=>{ if(p.status==='Open') p.status='Sent'; if(p.status==='Received'&&p.qtyReceived==null) p.qtyReceived=p.qty; });
   if(!db.history_v){ addHistory(); save(); }
-  if((db.stock_v||0)<4){ leanStock(); save(); }   // one-time: right-size stock to demand (safety stock + EOQ)
+  if((db.stock_v||0)<4){ leanStock(); save(); }
+  if(!db.payDates_v){ seedPayDates(); save(); }   // one-time: right-size stock to demand (safety stock + EOQ)
 
   db.settings.ssDays ??= 7;
   if(!db.spc){ db.spc=spcSeed(); save(); }   // SPC history: one random sample of 10 per recent completed work order
