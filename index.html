@@ -1061,6 +1061,14 @@ financials(){
     ${line('<b>Gross profit</b>',money(t.profit),'Net revenue minus cost of goods and write-offs','grand')}
     ${line('Gross margin',gm==null?'—':pct(gm),'Gross profit ÷ net revenue')}
     <tr><td class="muted" style="font-size:12px;padding-top:10px" colspan="2">Sales tax collected (${money(t.tax)}) is owed to the state, so it isn't revenue.</td></tr></table></div>
+  ${(()=>{ const inR=d=>d&&(!finFrom||d>=finFrom)&&(!finTo||d<=finTo), inv=supInvoices(), paid=inv.filter(x=>x.paid&&inR(x.paidDate)), owed=inv.filter(x=>!x.paid);
+    const out=paid.reduce((a,x)=>a+x.amt,0), net=t.rev-out, bySup=db.suppliers.map(s=>[s.name,paid.filter(x=>x.sup?.id===s.id).reduce((a,x)=>a+x.amt,0)]).filter(x=>x[1]>0);
+    return `<div class="card"><h2>Cash flow: revenue vs. supplier payments</h2><table class="totals">
+    ${line('<b>Net revenue</b> (cash in from customers)',money(t.rev),'Sales minus returns, before tax','grand')}
+    ${bySup.map(([n,v])=>line('− Paid to '+esc(n),money(v),'Supplier invoices paid in this period')).join('')}
+    ${line('<b>− Total supplier payments</b>',money(out),`${paid.length} invoice${paid.length===1?'':'s'} recorded as paid${ranged?' in this period':''}`)}
+    ${line('<b>Net cash after supplier payments</b>',`<span style="color:${net<0?'var(--bad)':'inherit'}">${money(net)}</span>`,'Net revenue − supplier payments','grand')}
+    <tr><td class="muted" style="font-size:12px;padding-top:10px" colspan="2">Still owed to suppliers: ${money(owed.reduce((a,x)=>a+x.amt,0))} (${owed.length} invoice${owed.length===1?'':'s'}). Recording a payment on the <a href="javascript:void 0" onclick="finTab='payments';render()">Supplier payments</a> tab moves it into this section right away. Payments are cash out, not an extra expense: the parts' cost is already in cost of goods sold when the belts sell, so gross profit doesn't change.</td></tr></table></div>`; })()}
   <div class="card"><h2>Inventory valuation</h2>${table(['Location',{n:'Value at cost'}],db.locations.map(l=>[l.name,{n:money(db.items.reduce((a,i)=>a+Math.max(0,onHand(i.sku,l.id))*unitCost(i.sku),0))}]).concat([[{h:'<b>Total</b>'},{n:money(inv)}]]))}
     <div class="muted" style="font-size:12px;margin-top:8px">Valued at standard cost: purchase cost for parts, standard cost (BOM parts + labor & overhead) for finished goods.</div>
     <h2 style="margin-top:16px">Inventory turnover</h2><div class="rec">${turn==null?'Needs sales history to calculate.':`Annualized COGS ${money(annCogs)} ÷ inventory value ${money(inv)} = <b>${turn.toFixed(2)}× per year</b> (about every ${Math.round(365/turn)} days).`}</div></div></div>
