@@ -288,6 +288,7 @@ const MODULES = [
   {group:'Manufacturing', id:'factory',    name:'Smart Factory',  r:STAFF},
   {group:'Manufacturing', id:'production', name:'Work Orders',    r:STAFF},
   {group:'Manufacturing', id:'shopfloor',  name:'Scan Station',   r:STAFF},
+  {group:'Manufacturing', id:'spc',        name:'SPC',            r:STAFF},
   {group:'Purchasing',    id:'purchasing', name:'Purchasing',     r:STAFF},
   {group:'Purchasing',    id:'forecast',   name:'Forecasting',    r:STAFF},
   {group:'Purchasing',    id:'suppliers',  name:'Suppliers',      r:STAFF},
@@ -297,6 +298,7 @@ const MODULES = [
   {group:'Admin',         id:'users',      name:'Users',          r:ADMIN},
   {group:'Admin',         id:'about',      name:'About',          r:STAFF},
   {group:'My Account',    id:'story',      name:'About',          r:CUST},
+  {group:'My Account',    id:'browse',     name:'Catalog',        r:CUST},
   {group:'My Account',    id:'shop',       name:'Shop',           r:CUST},
   {group:'My Account',    id:'portal',     name:'My Orders',      r:CUST},
   {group:'My Account',    id:'myreturns',  name:'Returns',        r:CUST},
@@ -826,13 +828,12 @@ production(){
     ${holds.map(({w,o})=>`<tr><td>${esc(w.id)}</td><td>${esc(item(w.sku).name)}</td><td>${esc(o.wc)} ${esc(stName(o.wc))}</td><td class="n">${o.hold}</td><td>${esc(o.lastReason||'')}</td>
       <td style="white-space:nowrap"><button class="sm" onclick="disposeHold('${w.id}','${o.wc}','pass')">Rework → pass 1</button> <button class="ghost sm" onclick="disposeHold('${w.id}','${o.wc}','scrap')">Scrap 1</button></td></tr>`).join('')}</table></div>`:''}
   <div class="card"><h2>Work orders</h2>${db.work_orders.length? `<div class="tbl-wrap"><table>
-    <tr><th>WO</th><th>Item</th><th class="n">Qty</th><th>Due · to</th><th>Status</th><th>Progress</th><th class="n">Good</th><th class="n">Scrap</th><th></th></tr>
+    <tr><th>WO</th><th>Item</th><th class="n">Qty</th><th>Due · to</th><th>Status</th><th>Action</th><th>Progress</th><th class="n">Good</th><th class="n">Scrap</th></tr>
     ${db.work_orders.slice().reverse().map(w=>{const last=w.ops[w.ops.length-1];return `<tr><td>${esc(w.id)}</td><td>${esc(item(w.sku).name)}<div class="muted" style="font-size:11px">${w.ops.map(o=>o.wc).join(' → ')}</div></td>
       <td class="n">${w.qty}</td><td>${esc(w.due)}<div class="muted" style="font-size:11px">${esc(loc(w.loc||'HOU').name)}</div></td><td>${statusPill(woPill(w.status))}</td>
+      <td style="white-space:nowrap">${woActions(w)}</td>
       <td style="font-size:12px">${w.ops.map(o=>`<span title="${esc(stName(o.wc))}" style="color:${o.status==='Done'?'var(--ok)':o.status==='Running'?'var(--warn)':'var(--muted)'}">${o.wc}${o.status==='Done'?'✓':o.status==='Running'?'●':''}</span>`).join(' ')}</td>
-      <td class="n">${last.good+last.reworkPassed}</td><td class="n">${w.ops.reduce((a,o)=>a+o.scrap,0)}</td>
-      <td style="white-space:nowrap">${w.status==='Pending approval'?'<span class="muted" style="font-size:12px">Awaiting approval</span>':''}${w.status==='Planned'?`<button class="sm" onclick="releaseWO('${w.id}')">Release</button> <button class="ghost sm" onclick="cancelWO('${w.id}')">Cancel</button>`:''}
-        ${['Released','In progress'].includes(w.status)?`<button class="ghost sm" onclick="location.hash='shopfloor';sf.wo='${w.id}'">Open at station</button>`:''}</td></tr>`}).join('')}</table></div>`
+      <td class="n">${last.good+last.reworkPassed}</td><td class="n">${w.ops.reduce((a,o)=>a+o.scrap,0)}</td></tr>`}).join('')}</table></div>`
     : '<span class="muted">No work orders yet. Create one above, then release it.</span>'}</div>
   <div class="card"><h2>Production report</h2><div class="row noprint" style="margin-bottom:10px">
     <div style="max-width:180px"><label>From</label><input type="date" value="${esc(rptFrom)}" onchange="rptFrom=this.value;render()"></div>
@@ -875,23 +876,24 @@ shopfloor(){
 
 /* ---------- SMART FACTORY: capacity, what-if, line balance ---------- */
 factory(){
-  const tabs=[['floor','Floor view'],['overview','Factory overview'],['whatif','What-if planner'],['balance','Line balance'],['method','Methodology']];
+  const tabs=[['floor','Floor view'],['overview','Factory overview'],['balance','Line balance'],['method','Methodology']];
+  sfUseFc=true;   // the line always runs on the forecast plan
+  const FW=sfFcWeeks(); sfWeek=Math.max(0,Math.min(FW.length-1,sfWeek)); if(sfUseFc) sfScen.demand={...FW[sfWeek].daily};
   const base=capacity(sfBase()), scen=capacity(sfScen);
   const head=`<h1>Smart Factory</h1><div class="sub">Houston assembly line: six stations, mixed models. Engineering standards are proposed in the team's Smart Factory guide<span class="sim">SIMULATED</span></div>
     <div class="subtabs">${tabs.map(([k,l])=>`<button class="${sfTab===k?'on':''}" onclick="sfTab='${k}';render()">${l}</button>`).join('')}</div>`;
+  if(sfTab==='whatif') sfTab='floor';   // What-if tab removed
   if(sfTab==='floor'){
     const c=capacity(sfScen), q=(k,l)=>`<span class="qbtn">${l} <button class="ghost" onclick="sfScen.${k}=Math.max(1,sfScen.${k}-1);render()">−</button><b>${sfScen[k]}</b><button class="ghost" onclick="sfScen.${k}=Math.min(3,sfScen.${k}+1);render()">+</button></span>`;
-    return head+`<div class="card"><div class="row" style="align-items:center;margin-bottom:12px">
-        <div style="flex:3"><h2 style="margin:0">Houston assembly line</h2><div class="muted" style="font-size:12px">${c.total} units/day plan · takt ${c.takt==null?'N/A':c.takt.toFixed(2)+' min'} · live queues from work orders</div></div>
+    return head+`<div class="card">${sfWeekPicker(FW)}<div class="row" style="align-items:center;margin-bottom:12px">
+        <div style="flex:3"><h2 style="margin:0">Houston assembly line</h2><div class="muted" style="font-size:12px">${c.total} units/day plan (forecast ${wkLab(FW[sfWeek])}: ${fmtN(FW[sfWeek].units)} units ÷ ${db.settings.sfDaysPerWeek||5} days) · ${sfScen.demand.leather} leather / ${sfScen.demand.canvas} canvas / ${sfScen.demand.collar} collars · takt ${c.takt==null?'N/A':c.takt.toFixed(2)+' min'} · live queues from work orders</div></div>
         <div style="flex:2;display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap">${q('sewMachines','Sewing machines')}${q('sewOperators','Sewing operators')}</div></div>
       ${floorSVG(c)}
-      <div class="muted" style="font-size:12px;margin-top:8px">Machines and people are drawn from the scenario (change them here or on the What-if tab). Queue blocks = units waiting at each station on open work orders. A blinking dot means someone has started a job there on the Scan Station. Hover a station for details.</div></div>`;
+      <div class="muted" style="font-size:12px;margin-top:8px">Machines and people are drawn from the scenario (change them with the buttons above). Queue blocks = units waiting at each station on open work orders. A blinking dot means someone has started a job there on the Scan Station. Hover a station for details.</div></div>${sfOutlook(FW)}`;
   }
   if(sfTab==='overview'){
-    const live=sfLiveDemand(), src=sfSource==='wo'?{...sfBase(),demand:live}:sfBase(), c=capacity(src);
-    return head+`<div class="card noprint"><div class="row"><div style="max-width:340px"><label>Demand source</label>
-      <select onchange="sfSource=this.value;render()"><option value="sim" ${sfSource==='sim'?'selected':''}>Daily plan: 50 leather / 110 canvas / 40 collars (simulated)</option>
-      <option value="wo" ${sfSource==='wo'?'selected':''}>Open work orders: ${live.leather} / ${live.canvas} / ${live.collar} units</option></select></div></div></div>
+    const src=sfScen, c=capacity(src);
+    return head+`<div class="card noprint">${sfWeekPicker(FW)}<div class="muted" style="font-size:12px">Demand = forecast for ${esc(wkLab(FW[sfWeek]))}: ${fmtN(FW[sfWeek].units)} units ÷ ${db.settings.sfDaysPerWeek||5} working days = ${FW[sfWeek].daily.leather} leather / ${FW[sfWeek].daily.canvas} canvas / ${FW[sfWeek].daily.collar} collars per day.</div></div>
     <div class="grid g4">${kpi('Daily demand',c.total+' units')}${kpi('Takt time',c.takt==null?'N/A':c.takt.toFixed(2)+' min/unit')}
       ${kpi('Bottleneck',c.total?c.bottleneck.id+' '+c.bottleneck.name:'—')}${kpi('Bottleneck load',c.total?pct(c.bottleneck.util):'—')}
       ${kpi('Units on quality hold',prodMetrics().held)}${kpi('Work in progress',db.work_orders.filter(w=>w.status==='In progress').length+' WOs')}</div>
@@ -901,21 +903,22 @@ factory(){
   }
   if(sfTab==='whatif'){
     const f=(k,l,min,max,step=1)=>`<div><label>${l}</label><input type="number" min="${min}" max="${max}" step="${step}" value="${sfScen[k]}" onchange="sfScen.${k}=Math.max(${min},Math.min(${max},+this.value||0));render()"></div>`;
-    const fd=(k,l)=>`<div><label>${l}</label><input type="number" min="0" max="1000" value="${sfScen.demand[k]}" onchange="sfScen.demand.${k}=Math.max(0,Math.min(1000,+this.value||0));render()"></div>`;
+    const fd=(k,l)=>`<div><label>${l}</label><input type="number" min="0" max="1000" value="${sfScen.demand[k]}" onchange="sfUseFc=false;sfScen.demand.${k}=Math.max(0,Math.min(1000,+this.value||0));render()"></div>`;
     return head+`<div class="card"><h2>Scenario assumptions <span class="sim">DRAFT</span></h2>
-      <div class="muted" style="font-size:12px;margin-bottom:10px">Changes here never touch live orders or inventory. Baseline is the guide's plan.</div>
+      <div class="muted" style="font-size:12px;margin-bottom:10px">Changes here never touch live orders or inventory. Baseline is the guide's plan (200/day). ${sfUseFc?`Demand below is the forecast for ${esc(wkLab(FW[sfWeek]))}; typing a number switches to manual.`:'Demand below is manual.'}</div>
       <div class="row">${fd('leather','Leather units/day')}${fd('canvas','Canvas units/day')}${fd('collar','Collars/day')}${f('shift','Net shift minutes',0,720)}</div>
       <div class="row" style="margin-top:10px">${f('sewMachines','Sewing machines',1,3)}${f('sewOperators','Sewing operators',1,3)}${f('s3Setups','Sewing changeovers/day',0,20)}${f('s3SetupMin','Minutes per changeover',0,30)}</div>
       <div class="row" style="margin-top:10px">${f('scrapPct','Expected scrap %',0,20)}${f('overtime','Overtime min/resource',0,240,15)}
-        <div style="flex:2;display:flex;gap:8px;align-items:flex-end"><button class="ghost" onclick="sfScen=JSON.parse(JSON.stringify(SF_BASE));render()">Reset scenario</button>
-        <button class="ghost" onclick="sfScen.demand=sfLiveDemand();render()">Use open work orders</button></div></div></div>
+        <div style="flex:2;display:flex;gap:8px;align-items:flex-end"><button class="ghost" onclick="sfScen=JSON.parse(JSON.stringify(SF_BASE));sfUseFc=false;render()">Reset to guide (200/day)</button>
+        <button class="ghost" onclick="sfUseFc=true;render()">Use forecast ${esc(wkLab(FW[sfWeek]))}</button>
+        <button class="ghost" onclick="sfUseFc=false;sfScen.demand=sfLiveDemand();render()">Use open work orders</button></div></div></div>
     <div class="card"><h2>Baseline vs scenario</h2>${compareTable(base,scen)}</div>
     <div class="card"><h2>Recommendation</h2><div class="rec">${recommend(base,scen)}</div></div>`;
   }
   if(sfTab==='balance'){
-    return head+`<div class="card"><h2>Line balance (Yamazumi) <span class="muted" style="font-family:var(--sans);font-size:12px">· scenario: ${scen.total} units/day</span></h2>
+    return head+`<div class="card noprint">${sfWeekPicker(FW)}</div><div class="card"><h2>Line balance (Yamazumi) <span class="muted" style="font-family:var(--sans);font-size:12px">· forecast ${esc(wkLab(FW[sfWeek]))}: ${scen.total} units/day</span></h2>
       ${yamazumi(scen)}
-      <div class="muted" style="font-size:12px;margin-top:8px">Each bar is the demand-weighted run minutes per unit at that station, split by product family (divided by parallel resources). The line is takt time. Setup minutes are daily, not per unit, so they're listed under the bars instead of stacked in. Edit the mix on the What-if tab.</div></div>`;
+      <div class="muted" style="font-size:12px;margin-top:8px">Each bar is the demand-weighted run minutes per unit at that station, split by product family (divided by parallel resources). The line is takt time. Setup minutes are daily, not per unit, so they're listed under the bars instead of stacked in. Demand is the forecast week picked above.</div></div>`;
   }
   return head+methodology();
 },
@@ -1152,6 +1155,42 @@ forecast(){
       To build = planned work orders: when projected finished stock (on hand + WIP − customer orders − forecast) would fall below safety stock, plan a batch of at least the EOQ. Those builds drive the parts above.</div></div>`;
 },
 
+spc(){
+  const S=spcStats(), L=S.lim, last=S.rows.at(-1), d=spcDraft;
+  const woOpts=db.work_orders.filter(w=>['Released','In progress','Completed'].includes(w.status)).slice(-40).reverse();
+  const stat=!last?'—':last.out.length?'<span class="pill bad">Out of control</span>':'<span class="pill ok">In control</span>';
+  const draft= d? `<div class="card" style="border-color:var(--brown)"><h2>Sample ${esc(d.id)} · ${esc(d.wo)} · ${esc(item(d.sku).name)}</h2>
+      <div class="muted" style="font-size:12px;margin-bottom:8px">The system picked these 10 units at random from the ${fmtN(d.qty)} in this work order. Measure each strap's width with calipers and check the belt. Nominal width for this belt: <b>${SPC_NOM(d.sku)} mm</b> (spec ±${SPC_TOL} mm).</div>
+      <div class="tbl-wrap"><table><tr><th>#</th><th>Unit</th><th>Strap width (mm)</th><th class="n">Deviation</th><th>Result</th></tr>
+      ${d.units.map((u,k)=>{ const m=d.meas[k], dev=m===''?null:+m-SPC_NOM(d.sku); return `<tr><td>${k+1}</td><td>Unit ${u} of ${d.qty}</td>
+        <td><input type="number" step="0.01" style="width:110px" value="${esc(m)}" onchange="spcDraft.meas[${k}]=this.value;render()"></td>
+        <td class="n" style="color:${dev!=null&&Math.abs(dev)>SPC_TOL?'var(--bad)':'inherit'}">${dev==null?'—':(dev>=0?'+':'')+dev.toFixed(2)}</td>
+        <td><select onchange="spcDraft.res[${k}]=this.value;render()"><option value="pass" ${d.res[k]==='pass'?'selected':''}>Pass</option>${DEFECTS.map(([c,t])=>`<option value="${c}" ${d.res[k]===c?'selected':''}>Defect: ${esc(t)}</option>`).join('')}</select></td></tr>`; }).join('')}</table></div>
+      <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap"><button onclick="spcSave()">Save sample</button><button class="ghost" onclick="spcDemoFill()">Fill demo measurements</button><button class="ghost" onclick="spcDraft=null;render()">Cancel</button></div></div>` : '';
+  return `<h1>Statistical Process Control</h1><div class="sub">Random samples of ${SPC_N} belts from Houston production: measure, inspect, and chart them so the process stays in control.</div>
+  <div class="grid g4">${kpi('Samples taken',S.rows.length)}${kpi('Latest sample',last?last.id:'—')}${kpi('Process status',last?(last.out.length?'Out of control':'In control'):'—')}${kpi('Defect rate (all samples)',S.rows.length?pct(S.pAll):'—')}${kpi('Process capability Cpk',S.cpk==null?'—':S.cpk.toFixed(2))}${kpi('Out-of-control samples',S.rows.filter(r=>r.out.length).length)}</div>
+  <div class="card"><h2>Take a quality check</h2><div class="row">
+    <div style="flex:2"><label>Work order to sample</label><select id="spcWo">${woOpts.map(w=>`<option value="${w.id}">${esc(w.id)} · ${esc(item(w.sku).name)} · ${w.qty} units · ${esc(w.status)}</option>`).join('')}</select></div>
+    <div style="flex:0"><button onclick="spcStart($('#spcWo').value)">Pick random sample of ${SPC_N}</button></div></div>
+    <div class="muted" style="font-size:12px;margin-top:8px">Each check = one subgroup of ${SPC_N} randomly selected units. Record strap width for each (variable data → X̄ and R charts) and pass/defect with a code (attribute data → p-chart and Pareto).</div></div>
+  ${draft}
+  <div class="card"><h2>X̄ chart · average strap-width deviation per sample (mm)</h2>${spcChart(S.rows.map(r=>({lab:r.id,v:r.xbar,bad:r.out.some(o=>o.startsWith('X'))})),L.xbb,L.xUCL,L.xLCL,2)}
+    <div class="muted" style="font-size:12px;margin-top:6px">Center = X̄̄ ${L.xbb.toFixed(3)} · UCL = X̄̄ + A₂R̄ = ${L.xUCL.toFixed(3)} · LCL = X̄̄ − A₂R̄ = ${L.xLCL.toFixed(3)} (A₂ = ${SPC_K.A2} for n = ${SPC_N}). Deviation = measured width − nominal, so all belt styles share one chart.</div></div>
+  <div class="card"><h2>R chart · range within each sample (mm)</h2>${spcChart(S.rows.map(r=>({lab:r.id,v:r.R,bad:r.out.some(o=>o.startsWith('R'))})),L.rbar,L.rUCL,L.rLCL,2)}
+    <div class="muted" style="font-size:12px;margin-top:6px">Center = R̄ ${L.rbar.toFixed(3)} · UCL = D₄R̄ = ${L.rUCL.toFixed(3)} · LCL = D₃R̄ = ${L.rLCL.toFixed(3)} (D₃ = ${SPC_K.D3}, D₄ = ${SPC_K.D4}).</div></div>
+  <div class="card"><h2>p-chart · share of defective belts per sample</h2>${spcChart(S.rows.map(r=>({lab:r.id,v:r.p,bad:r.out.some(o=>o.startsWith('p'))})),L.pbar,L.pUCL,L.pLCL,2,true)}
+    <div class="muted" style="font-size:12px;margin-top:6px">Center = p̄ ${pct(L.pbar)} · UCL = p̄ + 3√(p̄(1−p̄)/${SPC_N}) = ${pct(L.pUCL)} · LCL = ${pct(L.pLCL)}.</div></div>
+  <div class="grid g2" style="align-items:start">
+    <div class="card"><h2>Defects by type (Pareto)</h2>${(()=>{ const c={}; S.rows.forEach(r=>r.defects.forEach(x=>c[x]=(c[x]||0)+1)); const arr=Object.entries(c).sort((a,b)=>b[1]-a[1]), tot=arr.reduce((a,x)=>a+x[1],0); let cum=0;
+      return arr.length? table(['Defect',{n:'Count'},{n:'Share'},{n:'Cumulative'}],arr.map(([k,v])=>{cum+=v;return [esc(DEFECTS.find(d=>d[0]===k)?.[1]||k),{h:`<div style="display:flex;align-items:center;gap:6px;justify-content:flex-end"><span style="display:inline-block;height:10px;width:${Math.round(v/arr[0][1]*80)}px;background:var(--brown);border-radius:2px"></span>${v}</div>`},{n:pct(v/tot)},{n:pct(cum/tot)}];})) : '<span class="muted">No defects recorded.</span>'; })()}</div>
+    <div class="card"><h2>Control limits</h2><div style="font-size:13px;line-height:1.7">Limits come from the first ${L.base} samples (the baseline), so new samples are judged against how the process normally runs.<br>
+      Estimated process σ = R̄ ÷ d₂ = ${S.sigma.toFixed(3)} mm (d₂ = ${SPC_K.d2}).<br>Spec limits: ±${SPC_TOL} mm · Cpk = ${S.cpk==null?'—':S.cpk.toFixed(2)} ${S.cpk==null?'':S.cpk>=1.33?'<span class="pill ok">Capable</span>':S.cpk>=1?'<span class="pill warn">Barely capable</span>':'<span class="pill bad">Not capable</span>'}</div>
+      <div style="margin-top:10px"><button class="ghost sm" onclick="spcRecalc()">Recalculate limits from the last 20 in-control samples</button></div>
+      <div class="muted" style="font-size:12px;margin-top:8px">Out-of-control rules: a point outside the control limits, or 7 samples in a row on the same side of the center line.</div></div></div>
+  <div class="card"><h2>Sample log</h2>${S.rows.length? `<div class="tbl-wrap">${table(['Sample','Date','Work order','Belt','Inspector',{n:'X̄ dev'},{n:'R'},{n:'Defects'},'Status'],S.rows.slice().reverse().slice(0,30).map(r=>[r.id,r.date,r.wo,item(r.sku)?.name||r.sku,r.by||'',{n:(r.xbar>=0?'+':'')+r.xbar.toFixed(3)},{n:r.R.toFixed(2)},{n:r.defects.length},
+      {h:r.out.length?`<span class="pill bad">Out of control</span><div style="font-size:11px;color:var(--bad)">${esc(r.out.join('; '))}</div>${r.note?`<div class="muted" style="font-size:11px">Cause: ${esc(r.note)}</div>`:`<div><input placeholder="Record the cause" style="width:160px;margin-top:3px" onchange="spcNote('${r.id}',this.value)"></div>`}`:'<span class="pill ok">In control</span>'}]))}</div>` : '<span class="muted">No samples yet.</span>'}</div>`;
+},
+
 catalog(){
   const f=catFilter, q=f.q.trim().toLowerCase(), store=catStore, plan=Object.fromEntries(fgPlan().map(r=>[r.i.sku,r]));
   let list=db.items.filter(i=>i.type==='Finished').map(i=>({i,info:catInfo(i.sku)}))
@@ -1220,12 +1259,39 @@ myreturns(){
     <button onclick="rrPay('${r.id}')">Pay ${money(r.net)}</button> <button class="ghost" onclick="rrPayOpen=null;render()">Cancel</button></div>` : ''; })() : ''}`;
 },
 
+browse(){
+  const u=Auth.user(), c=db.customers.find(x=>x.id===u.customer);
+  if(!cart.store) cart.store=c?.pickup||'LOU';
+  const stores=db.locations.filter(l=>l.type==='Store'), f=custCat, q=f.q.trim().toLowerCase();
+  let list=db.items.filter(i=>i.type==='Finished').map(i=>({i,info:catInfo(i.sku)}))
+    .filter(x=>f.cat==='all'||x.info.cat===f.cat).filter(x=>!q||(x.i.name+' '+x.info.detail).toLowerCase().includes(q));
+  if(f.stock) list=list.filter(x=>custAvail(x.i.sku,cart.store).t>0);
+  if(f.sort==='low') list.sort((a,b)=>a.i.price-b.i.price); else if(f.sort==='high') list.sort((a,b)=>b.i.price-a.i.price);
+  const n=cart.lines.reduce((a,l)=>a+l.qty,0), tab=(v,l)=>`<button type="button" class="choice ${f.cat===v?'selected':''}" onclick="custCat.cat='${v}';render()">${l}</button>`;
+  return `<h1>Belt Catalog</h1><div class="sub">Every belt and collar we make, with live stock and the estimated pickup date at your store.</div>
+  <div class="card"><div class="choice-row" style="margin-bottom:12px">${tab('all','All')}${tab('leather','Leather belts')}${tab('canvas','Canvas belts')}${tab('collar','Dog collars')}</div>
+    <div class="cat-filters">
+      <div style="flex:2"><label>Search</label><input placeholder="Color, buckle, men's…" value="${esc(f.q)}" onchange="custCat.q=this.value;render()"></div>
+      <div><label>Pick up at</label><select onchange="cart.store=this.value;render()">${opts(stores,'id',l=>l.name,cart.store)}</select></div>
+      <div><label>Sort</label><select onchange="custCat.sort=this.value;render()">${[['feat','Featured'],['low','Price: low to high'],['high','Price: high to low']].map(([v,l])=>`<option value="${v}" ${f.sort===v?'selected':''}>${l}</option>`).join('')}</select></div>
+      <div style="flex:0;white-space:nowrap;align-self:center"><label style="display:flex;gap:6px;align-items:center;margin:18px 0 0"><input type="checkbox" style="width:auto" ${f.stock?'checked':''} onchange="custCat.stock=this.checked;render()"> In stock only</label></div>
+      <div style="flex:0;white-space:nowrap"><button class="ghost" onclick="location.hash='shop'">Cart${n?` (${n})`:''} →</button></div></div>
+    <div class="muted" style="font-size:12px">${list.length} item${list.length===1?'':'s'}</div></div>
+  ${list.length? `<div class="cat-grid">${list.map(({i,info})=>{ const a=custAvail(i.sku,cart.store), eta=lineEta(i.sku,1,cart.store).when, photo=SHOP_PHOTOS[i.sku];
+    const pill= a.t<=0? '<span class="pill warn">Made to order</span>' : a.s>0? (a.s<=LOW_STOCK?`<span class="pill warn">Only ${a.s} left</span>`:'<span class="pill ok">In stock</span>') : '<span class="pill info">Ships from Houston</span>';
+    return `<div class="cat-card">${photo?`<img src="${photo}" alt="${esc(i.name)}" loading="lazy">`:`<div class="about-ph" style="aspect-ratio:1/1;border-radius:0">${esc(i.name)}</div>`}
+      <div class="cat-body"><div class="nm">${esc(i.name)}</div><div class="dt">${esc(info.detail)}</div>
+        <div class="pr">${money(i.price)}</div><div>${pill}</div><div class="dt">Estimated pickup: <b>${fmtDay(eta)}</b></div>
+        <div class="acts"><button class="sm" onclick="cartAdd('${i.sku}',1)">Add to cart</button><button class="ghost sm" onclick="catCustomize('${i.sku}')">Customize</button></div></div></div>`; }).join('')}</div>`
+    : '<div class="card"><span class="muted">No items match. Try a different filter.</span></div>'}`;
+},
+
 story(admin){
   const pic=(src,alt,label)=> src? `<img class="about-img" src="${src}" alt="${esc(alt)}">` : `<div class="about-ph" role="img" aria-label="${esc(alt)}">${esc(label)}</div>`;
   const card=(t,b)=>`<div class="custom-card"><h2>${t}</h2><p class="body">${b}</p></div>`;
   return `<div class="about">
   <section class="about-hero"><div><h1>A Perfect Fit, Every Notch of the Way</h1><p>Ratchet belts built to fit you, not the other way around.</p>
-    ${admin?'':`<button onclick="location.hash='shop'">Find Your Fit</button>`}</div>
+    ${admin?'':`<button onclick="location.hash='shop'">Find Your Fit</button> <button class="ghost" onclick="location.hash='browse'">Browse the catalog</button>`}</div>
     ${ABOUT_PHOTOS.belt? pic(ABOUT_PHOTOS.belt,'Fourward Belt Co. ratchet belt','') : aboutCollage()}</section>
   <section class="custom-card"><h2>Who We Are</h2><p class="body">Fourward Belt Co. makes ratchet belts in leather and canvas, plus dog collars to match. We design and assemble every belt at our Houston workshop. You can find us in our Louisville and Oklahoma City stores.</p></section>
   <section class="custom-card"><h2>Why Ratchet?</h2><p class="body">Everyone knows the problem: one hole is too tight, the next one is too loose, and the fit you want is somewhere in between. Our belts don't have holes. A hidden ratchet track inside the strap adjusts in small, precise steps. Slide the strap through the buckle until it feels right and it locks in place. To release it, flip the buckle lever. You get a perfect fit at breakfast, after lunch, and every day after that.</p></section>
@@ -1404,7 +1470,7 @@ function orderPartsFor(id){
   loadNextPO(); location.hash='purchasing'; render();
 }
 function loadNextPO(){ const q=poQueue.shift(); if(!q) return false;
-  poDraft={supplier:q.supplier,lines:q.lines,mrp:{},ref:q.ref==='forecast'?'Forecast':'For sales order '+q.ref};
+  poDraft={supplier:q.supplier,lines:q.lines,mrp:{},ref:q.ref==='forecast'?'Forecast':(String(q.ref).startsWith('WO-')?'For work order ':'For sales order ')+q.ref};
   flash={text:`Draft PO for ${sup(q.supplier).name} filled in ${q.ref==='forecast'?'from the forecast':'for '+q.ref}. Check the quantities, then Send PO.`+(poQueue.length?` ${poQueue.length} more supplier${poQueue.length>1?'s':''} after this.`:'')};
   return true; }
 function createPO(){
@@ -1461,9 +1527,59 @@ const SETUP_STD={S1:2,S2:4,S3:12,S4:3,S5:4,S6:2};
 const DEFECTS=[['CUT_SHORT','Strap too short / wrong cut'],['WRONG_THREAD','Wrong thread color'],['STITCH_FAIL','Skipped or broken stitches'],['TRACK_MISALIGN','Ratchet track misaligned'],['BUCKLE_WRONG','Wrong buckle installed'],['BUCKLE_FAIL','Buckle does not engage'],['SURFACE_DEFECT','Visible cosmetic flaw'],['LABEL_ERROR','Wrong barcode or label']];
 const FAMS=['leather','canvas','collar'], FAM_LABEL={leather:'Leather',canvas:'Canvas',collar:'Collar'}, FAM_COLOR={leather:'#5A351C',canvas:'#C18A4B',collar:'#6E7A4E'};
 const SF_BASE={demand:{leather:50,canvas:110,collar:40},shift:420,sewMachines:1,sewOperators:1,s3Setups:4,s3SetupMin:12,scrapPct:0,overtime:0};
-const LABOR_RATE=18; // $/hour, SIMULATED; overtime paid at 1.5x
+let LABOR_RATE=18; // $/hour, SIMULATED; overtime paid at 1.5x (editable on Methodology)
+/* Editable engineering standards: defaults are the guide's; edits live in db.settings.std and are applied before every render */
+const STD_DEFAULT={routing:JSON.parse(JSON.stringify(ROUTING_STD)),setup:{...SETUP_STD},shift:420,labor:18,s3Setups:4};
+function applyStd(){
+  const o=db.settings?.std||{};
+  FAMS.forEach(f=>Object.keys(STD_DEFAULT.routing[f]).forEach(k=>ROUTING_STD[f][k]=o.routing?.[f]?.[k]??STD_DEFAULT.routing[f][k]));
+  Object.keys(STD_DEFAULT.setup).forEach(k=>SETUP_STD[k]=o.setup?.[k]??STD_DEFAULT.setup[k]);
+  const shift=o.shift??STD_DEFAULT.shift, s3=SETUP_STD.S3, ch=o.s3Setups??STD_DEFAULT.s3Setups;
+  if(SF_BASE.shift!==shift||SF_BASE.s3SetupMin!==s3||SF_BASE.s3Setups!==ch){ SF_BASE.shift=shift; SF_BASE.s3SetupMin=s3; SF_BASE.s3Setups=ch; sfScen.shift=shift; sfScen.s3SetupMin=s3; sfScen.s3Setups=ch; }
+  LABOR_RATE=o.labor??STD_DEFAULT.labor;
+}
+const stdEdited=()=>{ const o=db.settings?.std; return !!o&&Object.keys(o).some(k=>k==='routing'||k==='setup'? Object.keys(o[k]||{}).length : o[k]!=null); };
+function stdSet(kind,a,b,v){
+  v=+v; if(!(v>=0)||!isFinite(v)){ flash={bad:true,text:'Enter a number of 0 or more.'}; return render(); }
+  const o=db.settings.std ||= {};
+  if(kind==='routing'){ o.routing ||= {}; o.routing[a] ||= {}; if(v===STD_DEFAULT.routing[a][b]) delete o.routing[a][b]; else o.routing[a][b]=v; }
+  else if(kind==='setup'){ o.setup ||= {}; if(v===STD_DEFAULT.setup[a]) delete o.setup[a]; else o.setup[a]=v; }
+  else { if(v===STD_DEFAULT[kind]) delete o[kind]; else o[kind]=v; }
+  save(); render();
+}
+function stdReset(){ delete db.settings.std; save(); applyStd(); flash={text:"Engineering standards reset to the guide's numbers."}; render(); }
 let woForm={sku:'FB-ML-BLK',qty:20,due:'',loc:'HOU'};
-let sfTab='floor', sfSource='sim', sfScen=JSON.parse(JSON.stringify(SF_BASE)), sf={station:'',wo:''}, rptFrom='', rptTo='';
+let sfWeek=0, sfUseFc=true;
+/* Forecast → line rate: each week's forecast units by family ÷ working days per week */
+function sfFcWeeks(){
+  const P=fcPlan(), dpw=db.settings.sfDaysPerWeek||5;
+  return [...Array(FC_WEEKS)].map((_,k)=>{ const u={leather:0,canvas:0,collar:0};
+    P.fg.forEach(f=>u[family(f.i.sku)]+=f.perDay.slice(k*7,k*7+7).reduce((a,b)=>a+b,0));
+    const daily=Object.fromEntries(FAMS.map(f=>[f,Math.round(u[f]/dpw)])), start=addDays(today(),7*k);
+    return {k,start,end:addDays(start,6),units:Math.round(FAMS.reduce((a,f)=>a+u[f],0)),fam:Object.fromEntries(FAMS.map(f=>[f,Math.round(u[f])])),daily}; });
+}
+const wkLab=w=>`Week ${w.k+1} · ${fmtDay(w.start)}–${fmtDay(w.end)}`;
+function sfWeekPicker(W){
+  const dpw=db.settings.sfDaysPerWeek||5;
+  return `<div class="row" style="align-items:flex-end;margin-bottom:12px">
+    <div style="max-width:330px"><label>Forecast week (daily plan)</label><select onchange="sfWeek=+this.value;render()">
+      ${W.map(w=>`<option value="${w.k}" ${sfUseFc&&sfWeek===w.k?'selected':''}>Forecast ${wkLab(w)} · ${FAMS.reduce((a,f)=>a+w.daily[f],0)}/day</option>`).join('')}
+</select></div>
+    <div style="max-width:150px"><label>Working days / week</label><input type="number" min="1" max="7" value="${dpw}" onchange="db.settings.sfDaysPerWeek=Math.max(1,Math.min(7,Math.floor(+this.value||5)));save();render()"></div>
+    ${sfUseFc?`<div style="flex:0;white-space:nowrap"><button class="ghost sm" ${sfWeek?'':'disabled'} onclick="sfWeek--;render()">← Prev week</button> <button class="ghost sm" ${sfWeek<W.length-1?'':'disabled'} onclick="sfWeek++;render()">Next week →</button></div>`:''}</div>`;
+}
+function sfOutlook(W){
+  const dpw=db.settings.sfDaysPerWeek||5;
+  return `<div class="card"><h2>Weekly outlook to the end of the forecast (${W.length} weeks)</h2>
+    <div class="muted" style="font-size:12px;margin-bottom:8px">Daily plan = that week's forecast units ÷ ${dpw} working days. Takt and loads use this line's current machines, operators, shift and changeovers. Click a week to show it on the floor.</div>
+    <div class="tbl-wrap"><table><tr><th>Week</th><th class="n">Forecast units</th><th class="n">Leather/day</th><th class="n">Canvas/day</th><th class="n">Collars/day</th><th class="n">Units/day</th><th class="n">Takt</th><th>Bottleneck</th><th class="n">Load</th><th>Status</th></tr>
+    ${W.map(w=>{ const c=capacity({...sfScen,demand:w.daily}), u=c.total? c.bottleneck.util : 0, over=u>1, tight=u>0.85;
+      return `<tr style="cursor:pointer;${sfUseFc&&sfWeek===w.k?'background:var(--brown-soft)':''}" onclick="sfUseFc=true;sfWeek=${w.k};sfTab='floor';render();window.scrollTo({top:0,behavior:'smooth'})">
+        <td>${wkLab(w)}${w.k===0?' <span class="pill info">This week</span>':''}</td><td class="n">${fmtN(w.units)}</td>${FAMS.map(f=>`<td class="n">${w.daily[f]}</td>`).join('')}<td class="n"><b>${c.total}</b></td>
+        <td class="n">${c.takt==null?'—':c.takt.toFixed(2)+' min'}</td><td>${c.total?esc(c.bottleneck.id+' '+c.bottleneck.name):'—'}</td><td class="n" style="color:${over?'var(--bad)':tight?'var(--warn)':'inherit'}">${c.total?pct(u):'—'}</td>
+        <td>${!c.total?'<span class="pill info">No demand</span>':over?`<span class="pill bad">Over capacity</span><div class="muted" style="font-size:11px">Add a sewing machine/operator or overtime</div>`:tight?'<span class="pill warn">Tight</span>':'<span class="pill ok">OK</span>'}</td></tr>`; }).join('')}</table></div></div>`;
+}
+let sfTab='floor', sfSource='fc', sfScen=JSON.parse(JSON.stringify(SF_BASE)), sf={station:'',wo:''}, rptFrom='', rptTo='';
 const sfBase=()=>JSON.parse(JSON.stringify(SF_BASE));
 const family=sku=>sku.startsWith('FD-')?'collar':sku.startsWith('FB-CV')?'canvas':'leather';
 const stName=id=>STATIONS.find(x=>x.id===id)?.name||id;
@@ -1635,11 +1751,18 @@ function yamazumi(c){
   return `<div style="margin-bottom:6px">${legend}</div><svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto" role="img" aria-label="Line balance chart">${g}</svg>`;
 }
 function methodology(){
-  const rows=STATIONS.map(x=>[x.id+' '+x.name,{n:ROUTING_STD.leather[x.id]},{n:ROUTING_STD.canvas[x.id]},{n:ROUTING_STD.collar[x.id]??'skip'},{n:SETUP_STD[x.id]}]);
-  return `<div class="card"><h2>Engineering standards <span class="sim">SIMULATED</span></h2>
-    <div class="muted" style="margin-bottom:10px">Proposed in the team's Smart Factory guide. These are planning assumptions, not timed observations from a real line.</div>
-    ${table(['Station',{n:'Leather min/unit'},{n:'Canvas'},{n:'Collar'},{n:'Setup min/change'}],rows)}
-    <div class="muted" style="font-size:12px;margin-top:8px">Labor content: leather 6.25, canvas 5.15, collar 4.75 min/unit. Net shift 420 min (8:00–16:00 less 60 min breaks). Labor rate $${LABOR_RATE}/hr, overtime 1.5×.</div></div>
+  const o=db.settings.std||{}, edited=stdEdited();
+  const cell=(kind,a,b,v,def)=>{ const ch=v!==def; return `<input type="number" min="0" step="${kind==='routing'?'0.05':'1'}" value="${v}" title="Guide: ${def}" style="width:84px;text-align:right;${ch?'border-color:var(--warn);background:var(--warn-bg);font-weight:600':''}" onchange="stdSet('${kind}','${a}','${b}',this.value)">${ch?`<div class="muted" style="font-size:10px">guide ${def}</div>`:''}`; };
+  const rows=STATIONS.map(x=>[x.id+' '+x.name,...FAMS.map(f=>({h:`<div style="text-align:right">${ROUTING_STD[f][x.id]==null?'<span class="muted">skip</span>':cell('routing',f,x.id,ROUTING_STD[f][x.id],STD_DEFAULT.routing[f][x.id])}</div>`})),
+    {h:`<div style="text-align:right">${cell('setup',x.id,'',SETUP_STD[x.id],STD_DEFAULT.setup[x.id])}</div>`}]);
+  const content=Object.fromEntries(FAMS.map(f=>[f,Object.values(ROUTING_STD[f]).reduce((a,b)=>a+b,0)]));
+  const one=(k,l,step,unit)=>`<div style="max-width:200px"><label>${l}</label><input type="number" min="0" step="${step}" value="${k==='labor'?LABOR_RATE:k==='shift'?SF_BASE.shift:SF_BASE.s3Setups}" style="${o[k]!=null?'border-color:var(--warn);background:var(--warn-bg);font-weight:600':''}" onchange="stdSet('${k}','','',this.value)"><div class="muted" style="font-size:11px">${unit} · guide ${STD_DEFAULT[k]}</div></div>`;
+  return `<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><h2 style="margin:0">Engineering standards <span class="sim">${edited?'EDITED':'SIMULATED'}</span></h2>
+      ${edited?`<button class="ghost sm" onclick="stdReset()">Reset to guide numbers</button>`:''}</div>
+    <div class="muted" style="margin:6px 0 10px">Proposed in the team's Smart Factory guide. Type over any number to update it: the floor view, takt, loads, line balance, weekly outlook and work-order routings use these right away and every device sees the change. Edited values are highlighted.</div>
+    ${table(['Station',{n:'Leather min/unit'},{n:'Canvas min/unit'},{n:'Collar min/unit'},{n:'Setup min/change'}],rows)}
+    <div class="row" style="margin-top:12px">${one('shift','Net shift minutes','15','per resource per day')}${one('s3Setups','Sewing changeovers/day','1','per day')}${one('labor','Labor rate ($/hr)','0.5','overtime paid 1.5×')}</div>
+    <div class="muted" style="font-size:12px;margin-top:8px">Labor content: leather ${content.leather.toFixed(2)}, canvas ${content.canvas.toFixed(2)}, collar ${content.collar.toFixed(2)} min/unit. Net shift ${SF_BASE.shift} min${SF_BASE.shift===420?' (8:00–16:00 less 60 min breaks)':''}. Sewing setup ${SETUP_STD.S3} min × ${SF_BASE.s3Setups} changeovers/day. Labor rate $${LABOR_RATE}/hr, overtime 1.5×.</div></div>
   <div class="card"><h2>Formulas</h2><table>
     <tr><td><b>Takt</b></td><td>Net available minutes ÷ good units demanded. Demand of 0 shows N/A.</td></tr>
     <tr><td><b>Run load</b></td><td>Σ (demand ÷ (1 − scrap %)) × run minutes per unit for that station.</td></tr>
@@ -1649,7 +1772,7 @@ function methodology(){
     <tr><td><b>Sewing ceiling</b></td><td>floor((available − setup) ÷ demand-weighted sewing minutes per unit). An estimate, not a schedule.</td></tr>
     <tr><td><b>First-pass yield</b></td><td>Good units that never needed rework ÷ units finished or scrapped.</td></tr>
     <tr><td><b>Scrap rate</b></td><td>Units scrapped ÷ units released.</td></tr></table></div>
-  <div class="card"><h2>Check values (guide section 23)</h2>${(()=>{const c=capacity(sfBase()),s=capacity({...sfBase(),s3SetupMin:6});
+  <div class="card"><h2>Check values (guide section 23)</h2>${stdEdited()?`<div class="msg bad" style="margin-bottom:8px">Standards have been edited, so these checks won't match the guide's expected values. Reset to the guide numbers to verify.</div>`:''}${(()=>{const c=capacity(sfBase()),s=capacity({...sfBase(),s3SetupMin:6});
     return table(['Check','Expected','This ERP'],[['Takt 420 ÷ 200','2.1000 min',c.takt.toFixed(4)+' min'],['S3 process','360.5 min',c.s3.run.toFixed(1)+' min'],['S3 total load','408.5 min',c.s3.load.toFixed(1)+' min'],
       ['S3 utilization','97.2619%',(c.s3.util*100).toFixed(4)+'%'],['Max S3 output','206 units',String(c.maxS3)+' units'],['Setup 12 → 6 min: S3 utilization','91.5476%',(s.s3.util*100).toFixed(4)+'%'],['Setup 12 → 6 min: max S3 output','219 units',String(s.maxS3)+' units'],
       ['Takt at 240 units','1.7500 min',capacity({...sfBase(),demand:{leather:60,canvas:132,collar:48}}).takt.toFixed(4)+' min']]);})()}
@@ -1679,13 +1802,29 @@ function fgPlanCard(){
       rows.map(r=>[r.i.name,{n:fmtN(r.d,1)},{n:r.ss},{n:r.rop},{n:r.eoq||'—'},{n:r.oh},{n:r.wip||'—'},{n:r.committed||'—'},{n:r.net},
         {h: r.need? `<span class="pill warn">Build ${r.need}</span>` : r.belowSS? '<span class="pill bad">Below safety stock</span>' : '<span class="pill ok">OK</span>'}]))}</div></div>`;
 }
+function woActions(w){
+  const admin=Auth.user()?.role==='admin';
+  if(w.status==='Pending approval') return admin? `<button class="sm" onclick="approveWO('${w.id}')">Approve</button> <button class="ghost sm" onclick="rejectWO('${w.id}')">Reject</button>` : '<span class="muted" style="font-size:12px">Awaiting manager approval</span>';
+  if(w.status==='Planned'){ const short=(db.boms[w.sku]||[]).filter(p=>onHand(p.sku,'HOU')<p.qty*w.qty);
+    return `<button class="sm" onclick="releaseWO('${w.id}')">Release</button> <button class="ghost sm" onclick="cancelWO('${w.id}')">Cancel</button>`+
+      (short.length?`<div style="font-size:11px;color:var(--bad);margin-top:3px;white-space:normal">Short in Houston: ${short.map(p=>esc(p.sku)+' (need '+fmtN(p.qty*w.qty)+', have '+fmtN(onHand(p.sku,'HOU'))+')').join(', ')}</div><button class="ghost sm" style="margin-top:3px" onclick="woOrderParts('${w.id}')">Order parts</button>`:''); }
+  if(['Released','In progress'].includes(w.status)) return `<button class="ghost sm" onclick="location.hash='shopfloor';sf.wo='${w.id}'">Open at station</button>`;
+  return '';
+}
+function woOrderParts(id){ const w=db.work_orders.find(x=>x.id===id); if(!w) return; const by={};
+  (db.boms[w.sku]||[]).forEach(p=>{ const need=p.qty*w.qty-Math.max(0,onHand(p.sku,'HOU')); if(need<=0) return; const it=item(p.sku), step=it.unit==='yd'?50:5;
+    (by[it.supplier]=by[it.supplier]||[]).push({sku:p.sku,qty:Math.max(eoqRec(p.sku)||0,Math.ceil(need/step)*step)}); });
+  poQueue=Object.entries(by).map(([supplier,lines])=>({supplier,lines,ref:w.id})); if(!poQueue.length) return;
+  loadNextPO(); flash.text=flash.text.replace('for '+w.id,'for work order '+w.id); location.hash='purchasing'; render(); }
 /* ---------- Work-order execution ---------- */
 const opAvailable=o=>o.qtyIn-(o.good+o.rework+o.scrap);
 const woPill=s=>s;
 function createWO(){
   const sku=$('#woSku').value, qty=Math.max(1,Math.floor(+$('#woQty').value||0)), due=$('#woDue').value||addDays(today(),7), wloc=$('#woLoc').value||'HOU';
-  const w=newWO(sku,qty,due,wloc,'Pending approval'); w.manual=true; save();
-  flash={text:`${w.id} created for ${qty} × ${item(sku).name}. It's waiting for a manager to approve it.`}; render();
+  const admin=Auth.user()?.role==='admin', w=newWO(sku,qty,due,wloc,admin?'Planned':'Pending approval'); w.manual=true;
+  if(admin){ w.approvedBy=Auth.user().email; w.approvedAt=nowISO(); }
+  save();
+  flash={text: admin? `${w.id} created and approved for ${qty} × ${item(sku).name}. Click Release to issue parts and start building.` : `${w.id} created for ${qty} × ${item(sku).name}. It's waiting for a manager to approve it.`}; render();
 }
 function releaseWO(id){
   const w=db.work_orders.find(x=>x.id===id); if(w.status!=='Planned'){ flash={bad:true,text:'Already released.'}; return render(); }
@@ -2100,7 +2239,68 @@ function aboutCollage(){
 }
 function shopSet(key,value){shopConfig[key]=value;render();}
 /* ---------- Catalog helpers ---------- */
-let catFilter={cat:'all',q:'',sort:'feat',stock:false}, catStore='LOU';
+/* ---------- SPC: random samples of 10, X̄–R and p charts ---------- */
+const SPC_N=10, SPC_K={A2:0.308,D3:0.223,D4:1.777,d2:3.078}, SPC_TOL=0.5;
+const SPC_NOM=sku=>sku.startsWith('FD-')?25:sku.startsWith('FB-CV')?35:sku.startsWith('FB-ML')?38:32;
+let spcDraft=null;
+let SPC_SEED=20261218;
+function spcSeed(){
+  let a=SPC_SEED>>>0; const rnd=()=>{a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};
+  const nrm=()=>Math.sqrt(-2*Math.log(rnd()||1e-9))*Math.cos(2*Math.PI*rnd());
+  const wos=db.work_orders.filter(w=>w.status==='Completed').slice(-30).sort((p,q)=>(p.completed||p.created)<(q.completed||q.created)?-1:1), W=['ADJ'], out=[], DW=[['STITCH_FAIL',5],['SURFACE_DEFECT',3],['TRACK_MISALIGN',2],['CUT_SHORT',2],['BUCKLE_FAIL',1],['WRONG_THREAD',1]];
+  const pick=()=>{const t=DW.reduce((x,y)=>x+y[1],0);let r=rnd()*t;for(const [k,v] of DW){if((r-=v)<0)return k;}return DW[0][0];};
+  wos.forEach((w,i)=>{ const shift=i===24?0.24:0, pD=i===24?0.12:0.03, units=[]; while(units.length<Math.min(SPC_N,w.qty)){ const u=1+Math.floor(rnd()*w.qty); if(!units.includes(u)) units.push(u); }
+    const meas=units.map(()=>+(SPC_NOM(w.sku)+shift+nrm()*0.12).toFixed(2)), res=units.map(()=>rnd()<pD?pick():'pass');
+    out.push({id:'QC-'+String(1001+i),date:(w.completed||w.created).slice(0,10),wo:w.id,sku:w.sku,qty:w.qty,units,meas,res,by:'qc@fourward.example',note:i===24?'Cutting die worn; replaced blade':''}); });
+  return out;
+}
+function spcStats(){
+  db.spc ||= [];
+  const rows=db.spc.map(x=>{ const dev=x.meas.map(m=>m-SPC_NOM(x.sku)), xbar=dev.reduce((a,b)=>a+b,0)/dev.length, R=Math.max(...dev)-Math.min(...dev), defects=x.res.filter(r=>r!=='pass');
+    return {...x,dev,xbar,R,defects,p:defects.length/x.res.length,out:[]}; });
+  const base=db.spcBase&&rows.length? rows.filter(r=>db.spcBase.includes(r.id)) : rows.slice(0,20);
+  const B=base.length? base : rows, n=B.length||1;
+  const xbb=B.reduce((a,r)=>a+r.xbar,0)/n, rbar=B.reduce((a,r)=>a+r.R,0)/n, pbar=B.reduce((a,r)=>a+r.defects.length,0)/(B.reduce((a,r)=>a+r.res.length,0)||1);
+  const sp=Math.sqrt(pbar*(1-pbar)/SPC_N);
+  const lim={base:B.length,xbb,rbar,pbar,xUCL:xbb+SPC_K.A2*rbar,xLCL:xbb-SPC_K.A2*rbar,rUCL:SPC_K.D4*rbar,rLCL:SPC_K.D3*rbar,pUCL:pbar+3*sp,pLCL:Math.max(0,pbar-3*sp)};
+  rows.forEach((r,i)=>{ if(r.xbar>lim.xUCL) r.out.push('X̄ above UCL'); if(r.xbar<lim.xLCL) r.out.push('X̄ below LCL');
+    if(r.R>lim.rUCL) r.out.push('R above UCL'); if(r.R<lim.rLCL&&rbar>0) r.out.push('R below LCL');
+    if(r.p>lim.pUCL) r.out.push('p above UCL');
+    if(i>=6){ const run=rows.slice(i-6,i+1); if(run.every(z=>z.xbar>xbb)||run.every(z=>z.xbar<xbb)) r.out.push('X̄: 7 in a row on one side'); } });
+  const sigma=rbar/SPC_K.d2, all=rows.reduce((a,r)=>a+r.res.length,0);
+  return {rows,lim,sigma,cpk:sigma>0?Math.min(SPC_TOL-xbb,xbb+SPC_TOL)/(3*sigma):null,pAll:all?rows.reduce((a,r)=>a+r.defects.length,0)/all:0};
+}
+function spcChart(pts,cl,ucl,lcl,dp,isPct){
+  if(!pts.length) return '<span class="muted">No samples yet.</span>';
+  const W=760,H=230,L=72,R=16,T=14,B=34, vals=pts.map(p=>p.v).concat([ucl,lcl,cl]), mx=Math.max(...vals), mn=Math.min(...vals), pad=(mx-mn)*0.12||0.1;
+  const lo=mn-pad, hi=mx+pad, x=i=>L+(pts.length===1?(W-L-R)/2:i*(W-L-R)/(pts.length-1)), y=v=>T+(hi-v)/(hi-lo)*(H-T-B), f=v=>isPct?pct(v):v.toFixed(dp+1);
+  const line=(v,c,dash,lab)=>`<line x1="${L}" x2="${W-R}" y1="${y(v)}" y2="${y(v)}" stroke="${c}" stroke-width="1.5" ${dash?'stroke-dasharray="6 4"':''}/><text x="${L-6}" y="${y(v)+4}" font-size="10" text-anchor="end" fill="${c}">${lab} ${f(v)}</text>`;
+  let g=line(ucl,'#9B3B26',1,'UCL')+line(cl,'#5E6B2F',0,'CL')+line(lcl,'#9B3B26',1,'LCL');
+  g+=`<polyline fill="none" stroke="#5A351C" stroke-width="1.5" points="${pts.map((p,i)=>x(i)+','+y(p.v)).join(' ')}"/>`;
+  pts.forEach((p,i)=>{ g+=`<circle cx="${x(i)}" cy="${y(p.v)}" r="${p.bad?5:3.5}" fill="${p.bad?'#9B3B26':'#5A351C'}"><title>${esc(p.lab)}: ${f(p.v)}${p.bad?' (out of control)':''}</title></circle>`;
+    if(i%Math.ceil(pts.length/12)===0||i===pts.length-1) g+=`<text x="${x(i)}" y="${H-12}" font-size="9" text-anchor="middle" fill="#6F6458">${esc(p.lab.replace('QC-',''))}</text>`; });
+  return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;background:var(--white)" role="img" aria-label="Control chart">${g}</svg>`;
+}
+function spcStart(woId){
+  const w=db.work_orders.find(x=>x.id===woId); if(!w){ flash={bad:true,text:'Pick a work order.'}; return render(); }
+  const n=Math.min(SPC_N,w.qty), units=[]; while(units.length<n){ const u=1+Math.floor(Math.random()*w.qty); if(!units.includes(u)) units.push(u); }
+  units.sort((a,b)=>a-b); db.spc ||= [];
+  spcDraft={id:'QC-'+String(1001+db.spc.length),wo:w.id,sku:w.sku,qty:w.qty,units,meas:units.map(()=>''),res:units.map(()=>'pass')}; render();
+}
+function spcDemoFill(){ const d=spcDraft; if(!d) return; const nrm=()=>Math.sqrt(-2*Math.log(Math.random()||1e-9))*Math.cos(2*Math.PI*Math.random());
+  d.meas=d.units.map(()=>(SPC_NOM(d.sku)+nrm()*0.12).toFixed(2)); d.res=d.units.map(()=>Math.random()<0.03?DEFECTS[2][0]:'pass'); render(); }
+function spcSave(){
+  const d=spcDraft; if(!d) return;
+  if(d.meas.some(m=>m===''||isNaN(+m))){ flash={bad:true,text:'Enter a strap width for all '+d.units.length+' units.'}; return render(); }
+  db.spc.push({id:d.id,date:today(),wo:d.wo,sku:d.sku,qty:d.qty,units:d.units,meas:d.meas.map(Number),res:d.res,by:Auth.user()?.email||''}); spcDraft=null; save();
+  const r=spcStats().rows.at(-1);
+  flash= r.out.length? {bad:true,text:`${r.id} saved: OUT OF CONTROL (${r.out.join('; ')}). Stop and find the cause before running more belts.`} : {text:`${r.id} saved: in control. X̄ deviation ${r.xbar>=0?'+':''}${r.xbar.toFixed(3)} mm, range ${r.R.toFixed(2)} mm, ${r.defects.length} defect${r.defects.length===1?'':'s'}.`};
+  render();
+}
+function spcNote(id,v){ const x=db.spc.find(z=>z.id===id); if(x){ x.note=v.trim(); save(); render(); } }
+function spcRecalc(){ const S=spcStats(), ok=S.rows.filter(r=>!r.out.length).slice(-20); if(ok.length<5){ flash={bad:true,text:'Need at least 5 in-control samples.'}; return render(); }
+  db.spcBase=ok.map(r=>r.id); save(); flash={text:`Control limits recalculated from ${ok.length} in-control samples.`}; render(); }
+let catFilter={cat:'all',q:'',sort:'feat',stock:false}, catStore='LOU', custCat={cat:'all',q:'',sort:'feat',stock:false};
 /* ---------- Forecasting (feeds purchasing) ---------- */
 let fcCat='all';
 const FC_WEEKS=26, MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
@@ -2485,6 +2685,18 @@ function mrpCalc(){
     bom.forEach(p=>{ if(!item(p.sku)){ warn.push({type:'Missing component',ref:s.sku,msg:`BOM for ${s.sku} lists unknown component ${p.sku}`,where:'Items & BOMs'}); return; }
       if(!(p.qty>0)){ warn.push({type:'Invalid BOM quantity',ref:s.sku,msg:`BOM for ${s.sku}: ${p.sku} quantity is ${p.qty}`,where:'Items & BOMs'}); return; }
       reqs.push({comp:p.sku,date:s.req,qty:build*p.qty,per:p.qty,src:'SO',ref:s.o.id,cust:db.customers.find(c=>c.id===s.o.customer)?.name||s.o.customer,fg:s.sku,fgQty:build,due:s.due}); }); });
+  // Forecast demand (Settings toggle, on by default): after confirmed orders take their stock, forecast sales use up what's left
+  // week by week. When projected finished stock would fall below safety stock, plan a build (at least the EOQ batch), same rule as Forecasting.
+  const fcOn=db.settings.mrpForecast!==false, fcRows=[];
+  if(fcOn){ const F=fcPlan(), plan=Object.fromEntries(fgPlan().map(r=>[r.i.sku,r]));
+    F.fg.forEach(f=>{ const sku=f.i.sku, r=plan[sku];
+      let R=db.locations.reduce((a,l)=>a+Math.max(0,pool[sku+'@'+l.id]||0),0)+(pool[sku+'@WO']||0);
+      const wk=[]; for(let k=0;k<MRP_W;k++){ const fq=Math.round(f.perDay.slice(k*7,k*7+7).reduce((a,b)=>a+b,0)); R-=fq; let b=0;
+        if(R<r.ss){ b=Math.ceil(Math.max(r.eoq||0,r.ss-R)/5)*5; R+=b; }
+        wk.push({fq,b,end:R});
+        if(b){ const start=addDays(t0,7*k), date=addDays(start,-leadDays(f.i))<t0? t0 : addDays(start,-leadDays(f.i));
+          (db.boms[sku]||[]).forEach(p=>{ if(item(p.sku)&&p.qty>0) reqs.push({comp:p.sku,date,qty:b*p.qty,per:p.qty,src:'FC',ref:'Forecast wk '+(k+1),cust:'Forecast',fg:sku,fgQty:b,due:start}); }); } }
+      fcRows.push({i:f.i,wk,fc:wk.reduce((a,w)=>a+w.fq,0),build:wk.reduce((a,w)=>a+w.b,0),ss:r.ss,eoq:r.eoq}); }); }
   // Planned work orders have not issued parts yet → their parts are still needed (released ones already took parts out of Houston).
   openWO.filter(w=>w.status==='Planned').forEach(w=>(db.boms[w.sku]||[]).forEach(p=>reqs.push({comp:p.sku,date:addDays(w.due,-leadDays(item(w.sku))),qty:w.qty*p.qty,per:p.qty,src:'WO',ref:w.id,cust:'Work order',fg:w.sku,fgQty:w.qty,due:w.due})));
   // 3) Component netting, chronologically, at the Houston production location
@@ -2504,12 +2716,12 @@ function mrpCalc(){
     // event timeline: receipts arrive at start of their day, requirements consumed that day
     const ev=[...elig.map(x=>({d:x.p.expected,kind:'rcpt',qty:x.out,ref:x.p.id})), ...myReq.map(r=>({d:r.date<t0?t0:r.date,kind:'req',qty:r.qty,r}))]
       .sort((a,b)=>a.d<b.d?-1:a.d>b.d?1:a.kind==='rcpt'?-1:1);
-    const W=Array.from({length:MRP_W},(_,k)=>({beg:0,gross:0,so:0,wo:0,rcpt:0,net:0,plan:0,end:0,endNo:0,start:addDays(t0,7*k)}));
+    const W=Array.from({length:MRP_W},(_,k)=>({beg:0,gross:0,so:0,wo:0,fc:0,rcpt:0,net:0,plan:0,end:0,endNo:0,start:addDays(t0,7*k)}));
     let avail=oh, noPlan=oh, first=null; const used=new Set(), shortEv=[];
     for(let k=0;k<MRP_W;k++){ const w=W[k]; w.beg=avail;
       ev.filter(e=>wk(e.d)===k && !(e.kind==='rcpt'&&e.d>hEnd)).forEach(e=>{
         if(e.kind==='rcpt'){ avail+=e.qty; noPlan+=e.qty; w.rcpt+=e.qty; used.add(e.ref); return; }
-        w.gross+=e.qty; w[e.r.src==='SO'?'so':'wo']+=e.qty; noPlan-=e.qty;
+        w.gross+=e.qty; w[e.r.src==='SO'?'so':e.r.src==='FC'?'fc':'wo']+=e.qty; noPlan-=e.qty;
         if(e.qty>avail){ const n=e.qty-avail; w.net+=n; w.plan+=n; shortEv.push({date:e.r.date,qty:n}); if(!first) first=e.r.date; avail=0; } else avail-=e.qty; });
       w.end=avail; w.endNo=noPlan; }
     const gross=myReq.reduce((a,r)=>a+r.qty,0), net=shortEv.reduce((a,x)=>a+x.qty,0);
@@ -2529,12 +2741,12 @@ function mrpCalc(){
   const dupe={}; (db.orders||[]).forEach(o=>{ if(dupe[o.id]) warn.push({type:'Duplicate demand',ref:o.id,msg:`Sales order ${o.id} appears twice`,where:'Sales Orders'}); dupe[o.id]=1; });
   mrpCalcAt=new Date();
   const seen=new Set(), warnings=warn.filter(w=>{const k=w.type+w.ref+w.msg; if(seen.has(k)) return false; seen.add(k); return true;});
-  return {t0,hEnd,confirmed,soLines,fgRows,rows,warnings,wkStart:k=>addDays(t0,7*k)};
+  return {t0,hEnd,confirmed,soLines,fgRows,rows,warnings,fcOn,fcRows,wkStart:k=>addDays(t0,7*k)};
 }
 function mrpExplain(r){
-  if(!r.gross) return `No confirmed sales orders or planned work orders need ${r.i.name} in the next four weeks.`;
-  const so=[...new Set(r.reqs.filter(x=>x.src==='SO').map(x=>x.ref))], wo=[...new Set(r.reqs.filter(x=>x.src==='WO').map(x=>x.ref))];
-  const src=[so.length?`${so.length} confirmed sales order${so.length>1?'s':''}`:'', wo.length?`${wo.length} planned work order${wo.length>1?'s':''}`:''].filter(Boolean).join(' and ');
+  if(!r.gross) return `No confirmed sales orders, planned work orders or forecast builds need ${r.i.name} in the next four weeks.`;
+  const so=[...new Set(r.reqs.filter(x=>x.src==='SO').map(x=>x.ref))], wo=[...new Set(r.reqs.filter(x=>x.src==='WO').map(x=>x.ref))], fcq=r.reqs.filter(x=>x.src==='FC').reduce((a,x)=>a+x.qty,0);
+  const src=[so.length?`${so.length} confirmed sales order${so.length>1?'s':''}`:'', wo.length?`${wo.length} planned work order${wo.length>1?'s':''}`:'', fcq?`forecast builds (${fmtN(fcq)}${r.i.unit==='yd'?' yd':''})`:''].filter(Boolean).join(', ').replace(/, ([^,]*)$/,' and $1');
   const u=r.i.unit==='yd'?' yd':'';
   let t=`Fourward Belt Co. needs ${fmtN(r.gross)}${u} of ${r.i.name} for ${src} in the next four weeks. Houston has ${fmtN(r.oh)}${u} available`;
   t+= r.rcptIn? `, and incoming purchase orders arriving in time add ${fmtN(r.rcptIn)}${u}.` : '.';
@@ -2557,7 +2769,7 @@ function mrpPlanView(){
   const lateIn=m.rows.reduce((a,r)=>a+r.pos.filter(x=>x.flag||(r.firstShort&&x.p.expected>r.firstShort)).length,0);
   const incomplete=recs.some(r=>!(r.cost>0)), total=recs.reduce((a,r)=>a+r.estCost,0);
   const soIn=new Set(m.soLines.filter(s=>s.req<=m.hEnd).map(s=>s.o.id));
-  const cards=`<div class="grid g4" style="grid-template-columns:repeat(4,minmax(0,1fr))">${kpi('Confirmed sales orders in horizon',soIn.size)}${kpi('Components required',m.rows.filter(r=>r.gross).length)}
+  const cards=`<div class="grid g4" style="grid-template-columns:repeat(4,minmax(0,1fr))">${kpi('Confirmed sales orders in horizon',soIn.size)}${m.fcOn?kpi('Forecast units, next 4 weeks',fmtN(m.fcRows.reduce((a,x)=>a+x.fc,0))):''}${kpi('Components required',m.rows.filter(r=>r.gross).length)}
     ${kpi('Components short',recs.length)}${kpi('Purchasing recommendations',recs.length)}${kpi('Urgent / overdue',urgent.length)}
     ${kpi('Est. purchasing cost',money(total)+(incomplete?' *':''))}${kpi('Late incoming POs',lateIn)}${kpi('Records missing info',m.warnings.length)}</div>`;
   // overview: net purchasing requirement per week
@@ -2565,7 +2777,11 @@ function mrpPlanView(){
     active.map(r=>[{h:`<a href="javascript:void 0" onclick="mrpSel='${r.i.sku}';render();setTimeout(()=>document.getElementById('mrpDetail')?.scrollIntoView({behavior:'smooth'}),50)">${esc(r.i.name)}</a>`},
       ...r.W.map(w=>({h:`<div style="text-align:right">${w.net?`<b>${fmtN(w.net)}</b>${u(r)}`:'0'}</div>`})),{n:r.net?fmtN(r.net)+u(r):'0'},{h:mrpPill(r.status)}]))}</div>
     <div class="muted" style="font-size:12px;margin-top:6px">These are <b>net purchasing requirements</b> (what still has to be bought), not total customer demand. Click a component for its full calculation.</div>`
-    : '<span class="muted">No confirmed sales orders or planned work orders need parts in the next four weeks. Place a sales order to see the plan.</span>';
+    : '<span class="muted">No confirmed sales orders, planned work orders or forecast builds need parts in the next four weeks.</span>';
+  // finished-goods plan (MPS) from the forecast
+  const mps=m.fcOn? `<div class="card"><h2>4-week production plan from the forecast</h2><div class="tbl-wrap">${table(['Product',...[0,1,2,3].map(k=>({h:`<div style="text-align:right">Week ${k+1}</div><div class="muted" style="text-align:right;font-size:11px;font-weight:400">${m.wkStart(k).slice(5)} – ${addDays(m.wkStart(k),6).slice(5)}</div>`})),{n:'Forecast total'},{n:'Safety stock'},{n:'Planned builds'}],
+      m.fcRows.filter(x=>x.fc||x.build).sort((a,b)=>b.build-a.build||b.fc-a.fc).map(x=>[x.i.name,...x.wk.map(w=>({h:`<div style="text-align:right">${fmtN(w.fq)} sold${w.b?`<br><b style="color:var(--brown)">build ${fmtN(w.b)}</b>`:''}<div class="muted" style="font-size:11px">end ${fmtN(w.end)}</div></div>`})),{n:fmtN(x.fc)},{n:x.ss},{h:`<div style="text-align:right">${x.build?`<b>${fmtN(x.build)}</b>`:'—'}</div>`}]))}</div>
+    <div class="muted" style="font-size:12px;margin-top:6px">Each week: forecast sales come out of the finished stock left after confirmed orders. If the week would end below safety stock, MRP plans a build (at least the EOQ batch). Those builds × the bill of materials become the "Forecast" component demand below. Same numbers as the <a href="#forecast">Forecasting</a> tab.</div></div>` : '';
   // filters + detailed table
   const f=mrpF, sups=[...new Set(m.rows.map(r=>r.s?.name).filter(Boolean))], cats=[...new Set(m.rows.map(r=>r.cat))];
   let list=m.rows.filter(r=>r.gross||r.pos.length);
@@ -2580,9 +2796,9 @@ function mrpPlanView(){
     <div style="max-width:200px"><label>Status</label>${sel('status',Object.entries(MRP_STATUS).filter(([k])=>k!=='none').map(([k,v])=>[k,v.t]))}</div>
     <div style="max-width:150px"><label>Planning week</label>${sel('week',[0,1,2,3].map(k=>[k,'Week '+(k+1)]))}</div>
     <label style="display:flex;gap:6px;align-items:center;font-weight:400;flex:0;white-space:nowrap"><input type="checkbox" style="width:auto" ${f.short?'checked':''} onchange="mrpF.short=this.checked;render()"> Shortages only</label></div>`;
-  const det=list.length? `<div class="tbl-wrap">${table(['Component','Category','Supplier',{n:'Lead'},{n:'Unit cost'},{n:'Available (HOU)'},{n:'SO demand'},{n:'Gross req.'},{n:'Sched. PO receipts'},{n:'Net req.'},{n:'Suggested qty'},'Required date','Order by','Earliest arrival',{n:'Est. cost'},'Status',''],
+  const det=list.length? `<div class="tbl-wrap">${table(['Component','Category','Supplier',{n:'Lead'},{n:'Unit cost'},{n:'Available (HOU)'},{n:'SO demand'},...(m.fcOn?[{n:'Forecast demand'}]:[]),{n:'Gross req.'},{n:'Sched. PO receipts'},{n:'Net req.'},{n:'Suggested qty'},'Required date','Order by','Earliest arrival',{n:'Est. cost'},'Status',''],
     list.map(r=>[{h:`<a href="javascript:void 0" onclick="mrpSel='${r.i.sku}';render()">${esc(r.i.name)}</a><div class="muted" style="font-size:11px">${r.i.sku}</div>`},r.cat,r.s?.name||'—',{n:r.lead!=null?r.lead+' d':'—'},{n:r.cost?money(r.cost):'—'},
-      {n:fmtN(r.oh)+u(r)},{n:fmtN(r.so)},{n:fmtN(r.gross)},{n:fmtN(r.rcptIn)},{h:`<div style="text-align:right">${r.net?`<b>${fmtN(r.net)}</b>`:'0'}</div>`},{n:r.net?fmtN(r.net):'—'},
+      {n:fmtN(r.oh)+u(r)},{n:fmtN(r.so)},...(m.fcOn?[{n:fmtN(r.W.reduce((a,w)=>a+w.fc,0))}]:[]),{n:fmtN(r.gross)},{n:fmtN(r.rcptIn)},{h:`<div style="text-align:right">${r.net?`<b>${fmtN(r.net)}</b>`:'0'}</div>`},{n:r.net?fmtN(r.net):'—'},
       r.firstShort||'—',{h:r.orderBy?(r.orderBy<m.t0?`<b style="color:var(--bad)">${r.orderBy}</b>`:r.orderBy):'—'},r.net?r.earliest:'—',{n:r.net?money(r.estCost):'—'},
       {h:mrpPill(r.status)+r.flags.map(x=>`<div style="font-size:11px;color:#9A4A0C;margin-top:3px">⚠ ${esc(x)}</div>`).join('')},
       {h:r.net>0&&r.status!=='missing'?`<button class="sm" onclick="mrpOrder('${r.i.sku}',${r.net})">Create PO</button>`:''}]))}</div>` : '<span class="muted">Nothing matches these filters.</span>';
@@ -2596,7 +2812,7 @@ function mrpPlanView(){
       <div style="margin-bottom:10px">${mrpPill(r.status)} ${r.flags.map(x=>`<span class="pill" style="background:#FBE3CF;color:#9A4A0C">${esc(x)}</span>`).join(' ')}</div>
       <div style="background:var(--ivory);border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin-bottom:12px">${esc(mrpExplain(r))}</div>
       <div class="tbl-wrap"><table><tr><th></th>${r.W.map((w,k)=>`<th class="n">Week ${k+1}<div class="muted" style="font-weight:400;font-size:11px">${w.start.slice(5)} – ${addDays(w.start,6).slice(5)}</div></th>`).join('')}</tr>
-        ${row('Beginning available inventory',w=>fmtN(w.beg))}${row('Sales order demand',w=>fmtN(w.so))}${row('Planned work order parts',w=>fmtN(w.wo))}
+        ${row('Beginning available inventory',w=>fmtN(w.beg))}${row('Sales order demand',w=>fmtN(w.so))}${m.fcOn?row('Forecast demand (planned builds)',w=>fmtN(w.fc)):''}${row('Planned work order parts',w=>fmtN(w.wo))}
         ${row('Gross requirements',w=>fmtN(w.gross),1)}${row('Scheduled PO receipts',w=>fmtN(w.rcpt))}${row('Net requirements',w=>fmtN(w.net),1)}
         ${row('Planned order receipts (proposed)',w=>fmtN(w.plan))}${row('Projected ending (with planned receipts)',w=>fmtN(w.end))}
         ${row('Projected ending (without new orders)',w=>w.endNo<0?`<span style="color:var(--bad)">${fmtN(w.endNo)} short</span>`:fmtN(w.endNo))}</table></div>
@@ -2617,9 +2833,11 @@ function mrpPlanView(){
   }
   const W=m.warnings.length? `<div class="card"><h2>Missing or incomplete planning information</h2>${table(['Issue','Record','Details','Where to fix'],m.warnings.slice(0,40).map(w=>[w.type,w.ref,w.msg,w.where]))}
     ${m.warnings.length>40?`<div class="muted" style="font-size:12px">+ ${m.warnings.length-40} more</div>`:''}<div class="muted" style="font-size:12px;margin-top:6px">Valid records are still planned; flagged items are never treated as zero.</div></div>`:'';
-  return `<div class="card" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><div>Planning horizon <b>${m.t0}</b> to <b>${m.hEnd}</b> · demand = confirmed sales orders (Placed or Ready) and planned work orders · last calculated ${mrpCalcAt.toLocaleTimeString([],{hour:'numeric',minute:'2-digit',second:'2-digit'})}</div>
-    <button class="ghost" onclick="flash={text:'MRP recalculated from the latest sales orders, inventory, POs and supplier lead times.'};render()">Recalculate MRP</button></div>
+  return `<div class="card" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><div>Planning horizon <b>${m.t0}</b> to <b>${m.hEnd}</b> · demand = confirmed sales orders (Placed or Ready), planned work orders${m.fcOn?' and the <a href="#forecast">sales forecast</a>':''} · last calculated ${mrpCalcAt.toLocaleTimeString([],{hour:'numeric',minute:'2-digit',second:'2-digit'})}</div>
+    <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><label style="display:flex;gap:6px;align-items:center;margin:0;font-weight:400;white-space:nowrap"><input type="checkbox" style="width:auto" ${m.fcOn?'checked':''} onchange="db.settings.mrpForecast=this.checked;save();render()"> Include forecast</label>
+    <button class="ghost" onclick="flash={text:'MRP recalculated from the latest sales orders, forecast, inventory, POs and supplier lead times.'};render()">Recalculate MRP</button></div></div>
     ${cards}${incomplete?'<div class="muted" style="font-size:12px">* Some components have no unit cost, so the estimate is incomplete.</div>':''}
+    ${mps}
     <div class="card"><h2>4-week overview — net purchasing requirements</h2>${ov}</div>
     ${detail}
     <div class="card"><h2>Purchasing recommendations</h2>${filt}${det}
@@ -2773,6 +2991,7 @@ let notifOpen=false;
 function notifs(){
   const u=Auth.user(), admin=u?.role==='admin', out=[];
   const add=(key,tone,text,href)=>out.push({key,tone,text,href});
+  { const S=spcStats(), last=S.rows.at(-1); if(last&&last.out.length&&!last.note) add('spc:'+last.id,'bad',`SPC: sample ${last.id} (${last.wo}) is out of control (${last.out.join('; ')}). Find and record the cause.`,'spc'); }
   (db.return_requests||[]).filter(r=>r.status==='Requested').forEach(r=>add('rr:'+r.id,'warn',`Return request ${r.id} from ${db.customers.find(c=>c.id===r.customer)?.name||''}: ${r.units.length} belt${r.units.length>1?'s':''} (${r.units.filter(u=>u.action==='exchange').length} exchange, ${r.units.filter(u=>u.action==='refund').length} refund) · needs review`,'returns'));
   (db.return_requests||[]).filter(r=>r.paid&&r.status==='Completed'&&r.completed===today()).forEach(r=>add('rrp:'+r.id,'info',`${r.id}: customer paid ${money(r.paid.amount)} difference · exchange ready at ${loc(r.store).name.split(',')[0]}`,'returns'));
   db.work_orders.filter(w=>w.status==='Pending approval').forEach(w=>add('woa:'+w.id,'warn',`${w.id}: ${w.qty} × ${item(w.sku).name} needs ${admin?'your':'a manager\'s'} approval${w.manual?'':' (suggested by planning)'}`,'production'));
@@ -2799,6 +3018,7 @@ function notifPanel(){
 }
 const BELL='<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-3px"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>';
 function render(){
+  try{ applyStd(); }catch(e){}
   const u=Auth.user();
   $('#app').style.display = u? '' : 'none';
   $('#loginView').innerHTML = u? '' : loginView();
@@ -2816,7 +3036,8 @@ function render(){
   }).join('');
   const unread=STAFF.includes(u.role)? notifs().filter(n=>n.unread).length : 0;
   $('#userbox').innerHTML = (STAFF.includes(u.role)? `<button class="ghost sm" style="margin-bottom:10px;width:100%" onclick="notifOpen=!notifOpen;render()">${BELL} Notifications${unread?` <span class="badge">${unread}</span>`:''}</button><br>`:'') + `<b>${esc(u.name)}</b><br><span class="muted">${esc(u.email)} · ${esc(u.role)}</span><br><button class="ghost sm" style="margin-top:8px" onclick="Auth.signOut()">Sign out</button><div id="cloudBadge" style="font-size:12px;margin-top:10px">${cloudBadgeHTML()}</div>`;
-  const msg = flash? `<div class="msg ${flash.bad?'bad':'ok'}">${esc(flash.text)}</div>`:''; flash=null;
+  const hadFlash=!!flash, msg = flash? `<div class="msg ${flash.bad?'bad':'ok'}">${esc(flash.text)}</div>`:''; flash=null;
+  if(hadFlash) setTimeout(()=>{ const m=document.querySelector('#view .msg'); if(m&&m.getBoundingClientRect().top<0) m.scrollIntoView({behavior:'smooth',block:'center'}); },0);
   $('#view').innerHTML = msg + (notifOpen&&STAFF.includes(u.role)? notifPanel() : '') + VIEWS[cur]();
   drawBarcodes();
 }
@@ -2835,6 +3056,7 @@ window.addEventListener('hashchange',()=>{lastReceipt=null;viewReceipt=null;rend
   else if(db.stock_v<2){ resplitStores(); save(); }
   if(db.stock_v<3){ restockStores(); db.stock_v=3; save(); }   // stores cover open orders + shelf stock
   db.settings.ssDays ??= 7;
+  if(!db.spc){ db.spc=spcSeed(); save(); }   // SPC history: one random sample of 10 per recent completed work order
   if(runPlanning().length) save();           // suggest work orders for anything below its reorder point
   try{ const e=sessionStorage.getItem(SESSION_KEY); if(e && db.users.some(u=>u.email===e)) session={email:e}; }catch(e){}
   await wait(700); render(); hideLoader();
