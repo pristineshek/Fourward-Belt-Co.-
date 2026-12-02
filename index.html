@@ -106,6 +106,17 @@ nav a.active .badge{background:var(--ivory);color:var(--brown)}
 .bom-list li{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid #F1EBDF;font-size:12px}
 .bom-list li:last-child{border-bottom:0}
 .ai-note{font-size:11px;color:var(--muted);margin-top:5px;text-align:right}
+.cat-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:14px}
+.cat-card{background:var(--white);border:1px solid var(--line);border-radius:10px;overflow:hidden;display:flex;flex-direction:column}
+.cat-card img{width:100%;aspect-ratio:1/1;object-fit:cover;display:block;background:var(--ivory)}
+.cat-body{padding:12px 14px 14px;display:flex;flex-direction:column;gap:6px;flex:1}
+.cat-body .nm{font-family:var(--serif);font-size:15px;color:var(--brown)}
+.cat-body .dt{font-size:12px;color:var(--muted)}
+.cat-body .pr{font-size:17px;font-weight:600}
+.cat-body .acts{display:flex;gap:6px;margin-top:auto;padding-top:6px}
+.cat-body .acts button{flex:1}
+.cat-filters{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;margin-bottom:14px}
+.cat-filters>div{min-width:150px}
 .about{max-width:980px}
 .about-hero{display:grid;grid-template-columns:1.1fr 1fr;gap:24px;align-items:center;background:var(--white);border:1px solid var(--line);border-radius:10px;padding:24px;margin-bottom:14px}
 .about-hero h1{font-size:30px;line-height:1.2;margin-bottom:10px}
@@ -118,6 +129,10 @@ nav a.active .badge{background:var(--ivory);color:var(--brown)}
 .about-cards h2{color:var(--brown)}
 .about-team{display:grid;grid-template-columns:1fr 1fr;gap:20px;align-items:center}
 .about-team-img{aspect-ratio:auto;height:auto;max-height:520px;object-fit:contain;background:transparent}
+.about-collage{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.about-collage figure{margin:0;position:relative;border-radius:8px;overflow:hidden;background:var(--ivory)}
+.about-collage img{width:100%;aspect-ratio:1/1;object-fit:cover;display:block}
+.about-collage figcaption{position:absolute;left:6px;bottom:6px;background:rgba(247,242,232,.92);color:var(--brown);font-size:11px;padding:2px 7px;border-radius:4px}
 .about-cta{text-align:center;padding:24px 16px}
 .about-cta button{font-size:16px;padding:12px 28px}
 @media(max-width:900px){.about-hero,.about-team{grid-template-columns:1fr}.about-cards{grid-template-columns:1fr}.about-hero h1{font-size:24px}}
@@ -267,12 +282,14 @@ const MODULES = [
   {group:'Sales',         id:'returns',    name:'Returns',        r:STAFF},
   {group:'Sales',         id:'customers',  name:'Customers',      r:STAFF},
   {group:'Inventory',     id:'inventory',  name:'Inventory',      r:STAFF},
+  {group:'Inventory',     id:'catalog',    name:'Catalog',        r:STAFF},
   {group:'Inventory',     id:'items',      name:'Items & BOMs',   r:STAFF},
   {group:'Inventory',     id:'labels',     name:'Barcode Labels', r:STAFF},
   {group:'Manufacturing', id:'factory',    name:'Smart Factory',  r:STAFF},
   {group:'Manufacturing', id:'production', name:'Work Orders',    r:STAFF},
   {group:'Manufacturing', id:'shopfloor',  name:'Scan Station',   r:STAFF},
   {group:'Purchasing',    id:'purchasing', name:'Purchasing',     r:STAFF},
+  {group:'Purchasing',    id:'forecast',   name:'Forecasting',    r:STAFF},
   {group:'Purchasing',    id:'suppliers',  name:'Suppliers',      r:STAFF},
   {group:'Purchasing',    id:'mrp',        name:'MRP',            r:STAFF},
   {group:'Finance',       id:'financials', name:'Financials',     r:STAFF},
@@ -282,6 +299,7 @@ const MODULES = [
   {group:'My Account',    id:'story',      name:'About',          r:CUST},
   {group:'My Account',    id:'shop',       name:'Shop',           r:CUST},
   {group:'My Account',    id:'portal',     name:'My Orders',      r:CUST},
+  {group:'My Account',    id:'myreturns',  name:'Returns',        r:CUST},
   {group:'My Account',    id:'account',    name:'Account',        r:CUST},
 ];
 /* Sidebar section icons (simple line icons) */
@@ -700,7 +718,8 @@ sales(){
 returns(){
   const x=db.sales.find(v=>v.id===retSale);
   const ratio=x&&x.subtotal? x.discount/x.subtotal : 0;
-  return `<h1>Returns</h1><div class="sub">Scan the receipt barcode or type the receipt number.</div>
+  return `<h1>Returns</h1><div class="sub">Customer requests from the portal, and in-store returns: scan the receipt barcode or type the receipt number.</div>
+  ${rrStaffCard()}
   <div class="card"><div class="row"><div style="max-width:360px"><label>Receipt #</label><div class="scanwrap">
     <input id="retScan" placeholder="e.g. SO-1010 or R-10001" value="${esc(retSale||'')}" onkeydown="if(event.key==='Enter')loadReturn(this.value)">${camBtn('loadReturn(c)')}</div></div>
     <div style="flex:0"><button onclick="loadReturn($('#retScan').value)">Find</button></div></div></div>
@@ -730,19 +749,37 @@ customers(){ const named=db.customers.filter(c=>c.id!=='C1');
 
 /* ---------- INVENTORY: on hand by location + adjustments ---------- */
 inventory(){
-  const f = invFilter;
-  const rows = db.items.filter(i=>(f.type==='All'||i.type===f.type) && (i.sku+i.name).toLowerCase().includes(f.q.toLowerCase()));
-  return `<h1>Inventory</h1><div class="sub">On hand by item and location.</div>
+  const f = invFilter; f.loc ||= 'All';
+  const L=f.loc==='All'? null : loc(f.loc), isStore=L&&L.type==='Store';
+  let rows = db.items.filter(i=>(f.type==='All'||i.type===f.type) && (i.sku+i.name).toLowerCase().includes(f.q.toLowerCase()));
+  if(isStore) rows=rows.filter(i=>i.type==='Finished');   // stores only carry finished goods
+  const sh=isStore? storeShare() : null, plan=isStore? Object.fromEntries(fgPlan().map(r=>[r.i.sku,r])) : null;
+  const locView= L? `<div class="card"><div class="tbl-wrap">${table(['SKU','Item','Unit',{n:'On hand'},...(isStore?[{n:'On open orders'},{n:'Available'},{n:'Store safety stock'}]:[{n:'Committed'},{n:'Reorder point'}]),{n:'Value at cost'},'Status'],
+      rows.map(i=>{ const oh=onHand(i.sku,L.id), val=Math.max(0,oh)*unitCost(i.sku);
+        if(isStore){ const res=reserved(i.sku,L.id), av=oh-res, ss=Math.ceil((plan[i.sku]?.ss||0)*sh[i.sku][L.id]);
+          return [i.sku,i.name,i.unit,{n:oh},{n:res||'—'},{n:av},{n:ss},{n:money(val)},{h: av<0?'<span class="pill bad">Short for orders</span><div class="muted" style="font-size:11px">Transfer from Houston</div>' : oh<=0?'<span class="pill bad">Out</span>' : av<ss?'<span class="pill warn">Low · restock from Houston</span>':'<span class="pill ok">OK</span>'}]; }
+        const c=committedQty(i.sku), rop=i.type==='Finished'? (fgPlan().find(r=>r.i.sku===i.sku)?.rop||0) : i.reorder;
+        return [i.sku,i.name,i.unit,{n:oh},{n:c||'—'},{n:rop},{n:money(val)},{h: oh<=0?'<span class="pill bad">Out</span>' : oh<rop?'<span class="pill warn">Reorder</span>':'<span class="pill ok">OK</span>'}]; }))}</div>
+      <div class="muted" style="font-size:12px;margin-top:8px">${isStore? 'Retail stores only carry finished goods. Available = on hand − units promised to open pickup orders at this store. Store safety stock = the item\'s safety stock × this store\'s share of its sales (last 90 days).' : 'Houston holds all components (raw materials) and the finished-goods warehouse stock that refills the stores.'}</div></div>` : '';
+  return `<h1>Inventory</h1><div class="sub">On hand by item and location: Houston is the warehouse + assembly plant, Louisville and Oklahoma City are retail stores.</div>
+  <div class="grid g4" style="grid-template-columns:repeat(auto-fit,minmax(220px,1fr))">${db.locations.map(l=>{ const fin=db.items.filter(i=>i.type==='Finished'), comp=db.items.filter(i=>i.type==='Component');
+    const fu=fin.reduce((a,i)=>a+Math.max(0,onHand(i.sku,l.id)),0), cu=comp.filter(i=>i.unit==='ea').reduce((a,i)=>a+Math.max(0,onHand(i.sku,l.id)),0);
+    const val=db.items.reduce((a,i)=>a+Math.max(0,onHand(i.sku,l.id))*unitCost(i.sku),0), out=fin.filter(i=>onHand(i.sku,l.id)<=0).length;
+    return `<div class="card" style="cursor:pointer;${f.loc===l.id?'border-color:var(--brown);box-shadow:0 0 0 1px var(--brown)':''}" onclick="invFilter.loc=invFilter.loc==='${l.id}'?'All':'${l.id}';render()">
+      <div class="muted" style="font-size:12px">${l.type==='Store'?'Retail store':'Warehouse + assembly'}</div><h2 style="margin:2px 0 8px">${esc(l.name)}</h2>
+      <div style="font-size:13px;line-height:1.7">Finished goods: <b>${fmtN(fu)}</b> units${l.type!=='Store'?`<br>Components: <b>${fmtN(cu)}</b> pieces + thread`:''}<br>Value at cost: <b>${money(val)}</b><br>${out?`<span style="color:var(--bad)">${out} item${out>1?'s':''} out of stock</span>`:'<span style="color:var(--ok)">No items out of stock</span>'}</div></div>`; }).join('')}</div>
   <div class="card"><div class="row">
     <div><label>Search</label><input value="${esc(f.q)}" placeholder="SKU or name" oninput="invSearch(this.value)" id="invQ"></div>
+    <div><label>Location</label><select onchange="invFilter.loc=this.value;render()"><option value="All" ${f.loc==='All'?'selected':''}>All locations</option>${db.locations.map(l=>`<option value="${l.id}" ${f.loc===l.id?'selected':''}>${esc(l.name)} (${l.type==='Store'?'store':'warehouse'})</option>`).join('')}</select></div>
     <div><label>Type</label><select onchange="invFilter.type=this.value;render()">${['All','Component','Finished'].map(t=>`<option ${t===f.type?'selected':''}>${t}</option>`).join('')}</select></div>
   </div></div>
-  <div class="card"><div class="tbl-wrap">${table(['SKU','Item','Unit',...db.locations.map(l=>({n:l.id})),{n:'Total'},{n:'Committed'},{n:'Backordered'},'Status'],
+  ${locView}
+  ${L?'':`<div class="card"><div class="tbl-wrap">${table(['SKU','Item','Unit',...db.locations.map(l=>({n:l.id})),{n:'Total'},{n:'Committed'},{n:'Backordered'},'Status'],
     rows.map(i=>{const t=totalOnHand(i.sku), c=committedQty(i.sku), bo=Math.max(0,c-Math.max(0,t))+db.locations.reduce((a,l)=>a+Math.max(0,-onHand(i.sku,l.id)),0);
       return [i.sku,i.name,i.unit,...db.locations.map(l=>({n:onHand(i.sku,l.id)})),{n:t},{n:c||'—'},{h:bo?`<div style="text-align:right;color:var(--bad);font-weight:600">${fmtN(bo)}</div>`:'<div style="text-align:right">—</div>'},
       {h: (bo>0||t<=0)?`<span class="pill bad">Backordered</span><div class="muted" style="font-size:11px">Est. available ${estAvail(i.sku)}</div>`
         : t<i.reorder?`<span class="pill warn">Reorder</span><div class="muted" style="font-size:11px">Lead time ${leadDays(i)} days</div>`:'<span class="pill ok">OK</span>'}]}))}</div>
-    <div class="muted" style="font-size:12px;margin-top:8px">Committed = promised on open sales orders (finished goods) or needed by planned work orders (components). Backordered = committed or sold beyond what's on hand. Estimated available date = the earliest open PO (or work order) for that item, otherwise today + its lead time.</div></div>
+    <div class="muted" style="font-size:12px;margin-top:8px">Committed = promised on open sales orders (finished goods) or needed by planned work orders (components). Backordered = committed or sold beyond what's on hand. Estimated available date = the earliest open PO (or work order) for that item, otherwise today + its lead time.</div></div>`}
   <div class="card"><h2>Transfer between locations</h2><div class="row">
     ${scanBox('#trSku')}<div style="flex:2"><label>Item</label><select id="trSku" onchange="trForm.sku=this.value">${opts(db.items,'sku',i=>i.sku+' — '+i.name,trForm.sku)}</select></div>
     <div><label>From</label><select id="trFrom" onchange="trForm.from=this.value">${opts(db.locations,'id',l=>l.name,trForm.from)}</select></div>
@@ -887,6 +924,7 @@ purchasing(){
   const comps = db.items.filter(i=>i.type==='Component');
   const late=p=>{const d=Math.round((new Date(p.received)-new Date(p.expected))/864e5);return d<=0?`<span class="pill ok">On time${d<0?` (${-d}d early)`:''}</span>`:`<span class="pill bad">${d} day${d>1?'s':''} late</span>`;};
   return `<h1>Purchasing</h1><div class="sub">Order components from suppliers. One PO per supplier, with as many component lines as you need. Status: Sent → Received → Closed. Expected date = order date + lead time.</div>
+  ${(()=>{ const due=fcPlan().comps.filter(c=>c.status==='now'||c.status==='week'); return due.length? `<div class="msg" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><span><b>Forecast:</b> ${due.length} component${due.length>1?'s':''} should be ordered this week (${due.slice(0,4).map(c=>esc(c.i.sku)).join(', ')}${due.length>4?'…':''}).</span><span><button class="sm" onclick="fcOrderDue()">Draft POs for all</button> <button class="ghost sm" onclick="location.hash='forecast'">Open Forecasting</button></span></div>` : ''; })()}
   ${poBuilder()}
   <div class="card"><h2>Receive by scan</h2><div class="row"><div style="max-width:360px"><label>Scan an arriving item</label><div class="scanwrap">
     <input placeholder="Scan barcode" onkeydown="if(event.key==='Enter'){receiveScan(this.value);this.value=''}">${camBtn('receiveScan(c)')}</div></div></div>
@@ -985,8 +1023,11 @@ financials(){
   const qr=(a,b,l)=>`<button class="ghost sm" onclick="finFrom='${a}';finTo='${b}';render()">${l}</button>`, ld=today(), m0=ld.slice(0,8)+'01', pm=addDays(m0,-1);
   return `<h1>Financials</h1><div class="sub">Live from every sale, return, work order and adjustment in the system.</div>
   <div class="card"><div class="row">
-    <div style="max-width:180px"><label>From</label><input type="date" value="${esc(finFrom)}" onchange="finFrom=this.value;render()"></div>
-    <div style="max-width:180px"><label>To</label><input type="date" value="${esc(finTo)}" onchange="finTo=this.value;render()"></div>
+    ${(()=>{ const yrs=[...new Set(db.sales.map(x=>x.date.slice(0,4)))].sort().reverse(), y=finFrom&&finTo&&finFrom.slice(0,4)===finTo.slice(0,4)? finFrom.slice(0,4) : '';
+      const mo=y&&finFrom.slice(5)!=='01-01'||y&&finTo.slice(5)!=='12-31'? (finFrom.slice(8)==='01'&&finFrom.slice(0,7)===finTo.slice(0,7)? finFrom.slice(5,7) : 'x') : '';
+      const M=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+      return `<div style="max-width:150px"><label>Year</label><select onchange="finSetYear(this.value)"><option value="">All years</option>${yrs.map(v=>`<option ${v===y?'selected':''}>${v}</option>`).join('')}</select></div>
+      <div style="max-width:150px"><label>Month</label><select ${y?'':'disabled'} onchange="finSetMonth('${y}',this.value)"><option value="">Whole year</option>${M.map((m,k)=>{const v=String(k+1).padStart(2,'0');return `<option value="${v}" ${mo===v?'selected':''}>${m}</option>`;}).join('')}${mo==='x'?'<option value="x" selected>Custom</option>':''}</select></div>`; })()}
     <div style="flex:2;display:flex;gap:6px;flex-wrap:wrap">${qr(m0,ld,'This month')}${qr(pm.slice(0,8)+'01',pm,'Last month')}${qr(addDays(ld,-29),ld,'Last 30 days')}${qr(ld.slice(0,4)+'-01-01',ld,'Year to date')}${qr('','','All time')}</div></div>
     <div class="muted" style="font-size:12px;margin-top:8px">${ranged?`P&amp;L below covers <b>${finFrom||'start'}</b> to <b>${finTo||'today'}</b> (${fmtN(fs.length)} sales, ${fmtN(fr.length)} returns). Inventory value and turnover are always as of today.`:'Showing all time. Pick dates or a quick range to see a period.'}</div></div>
   <div class="grid g4">${kpi('Net revenue',money(t.rev))}${kpi('Gross profit',money(t.profit))}${kpi('Gross margin',gm==null?'—':pct(gm))}${kpi('Inventory value',money(inv))}${kpi('Inventory turnover',turn==null?'—':turn.toFixed(2)+'× / yr')}</div>
@@ -1083,13 +1124,109 @@ shop(){
   </div></div>`;
 },
 
-story(){
+forecast(){
+  const P=fcPlan(), M=P.months, st={now:['bad','Order now'],week:['warn','Order this week'],soon:['info','Upcoming'],later:['ok','Later'],ok:['ok','Covered']};
+  const due=P.comps.filter(c=>['now','week'].includes(c.status)), soon=P.comps.filter(c=>c.status==='soon');
+  const spend30=P.comps.filter(c=>c.orderBy&&c.orderBy<=addDays(today(),30)).reduce((a,c)=>a+c.qty*c.i.cost,0);
+  const sum=(a,f)=>a.reduce((x,y)=>x+f(y),0), fgRows=P.fg.filter(r=>fcCat==='all'||catInfo(r.i.sku).cat===fcCat);
+  const hist=P.hist, mx=Math.max(1,...hist.map(h=>h.v),...M.map(m=>m.total));
+  const bar=(v,lab,fc)=>`<div style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%"><div style="font-size:10px;color:var(--muted)">${fmtN(v)}</div>
+    <div title="${esc(lab)}: ${fmtN(v)} units" style="width:100%;border-radius:4px 4px 0 0;height:${v/mx*110}px;min-height:${v?2:0}px;background:${fc?'transparent':'var(--brown)'};${fc?'border:2px dashed var(--brown);box-sizing:border-box':''}"></div><div style="font-size:10px;color:var(--muted);margin-top:4px">${esc(lab)}</div></div>`;
+  const tab=(v,l)=>`<button type="button" class="choice ${fcCat===v?'selected':''}" onclick="fcCat='${v}';render()">${l}</button>`;
+  return `<h1>Forecasting</h1><div class="sub">Demand forecast → planned production → parts to buy. Linked to <a href="#purchasing">Purchasing</a>, <a href="#mrp">MRP</a> and <a href="#production">Work Orders</a>. Updates live with every sale, order and PO.</div>
+  <div class="grid g4">${kpi('Forecast demand, next 30 days',fmtN(P.next30)+' units')}${kpi('Forecast demand, next 90 days',fmtN(P.next90)+' units')}${kpi('Parts to order this week',due.length)}${kpi('Planned spend, next 30 days',money(spend30))}</div>
+  <div class="card"><h2>Upcoming orders</h2><div class="muted" style="font-size:12px;margin-bottom:8px">What to buy, and the latest day to send each PO so parts arrive before Houston runs short (order-by = date stock would drop below safety stock − supplier lead time).</div>
+    ${due.length?`<div style="margin-bottom:10px"><button onclick="fcOrderDue()">Draft POs for everything due this week (${due.length})</button></div>`:''}
+    <div class="tbl-wrap">${table(['Component','Supplier',{n:'Houston on hand'},{n:'On order'},{n:'Use, next 90 days'},{n:'Weeks of cover'},'Runs low','Order by',{n:'Suggested qty'},{n:'Cost'},'Status',''],
+      P.comps.filter(c=>c.status!=='ok').concat(P.comps.filter(c=>c.status==='ok')).map(c=>[{h:`${esc(c.i.name)}<div class="muted" style="font-size:11px">${esc(c.i.sku)}</div>`},esc(sup(c.i.supplier).name),{n:fmtN(c.oh)+(c.i.unit==='yd'?' yd':'')},{n:c.onOrder?fmtN(c.onOrder):'—'},{n:fmtN(c.use90)},
+        {n:c.cover==null?'—':c.cover>26?'26+':c.cover.toFixed(1)},c.lowDate?esc(c.lowDate):'—',{h:c.orderBy?`<b style="color:${c.status==='now'?'var(--bad)':'inherit'}">${esc(c.orderBy)}</b>`:'—'},{n:c.qty?fmtN(c.qty):'—'},{n:c.qty?money(c.qty*c.i.cost):'—'},
+        {h:`<span class="pill ${st[c.status][0]}">${st[c.status][1]}</span>`},{h:c.qty?`<button class="ghost sm" onclick="poPrefill={sku:'${c.i.sku}',qty:${c.qty}};location.hash='purchasing'">Order</button>`:''}]))}</div>
+    <div class="muted" style="font-size:12px;margin-top:8px">On order = open POs not yet received. Suggested qty = the larger of the EOQ and the shortfall over the next 26 weeks, rounded to whole packs. Status: order-by date passed → Order now; within 7 days → Order this week; within 21 days → Upcoming.</div></div>
+  <div class="card"><h2>Demand: last 12 months and forecast</h2><div style="display:flex;align-items:flex-end;gap:6px;height:150px">${hist.map(h=>bar(h.v,h.lab,false)).join('')}${M.map(m=>bar(m.total,m.lab,true)).join('')}</div>
+    <div class="muted" style="font-size:12px;margin-top:8px">Solid bars = actual units sold. Dashed bars = forecast. Partial months are scaled to a full month. This month's forecast is for the whole month.</div></div>
+  <div class="card"><h2>Forecast by product</h2><div class="choice-row" style="margin-bottom:10px">${tab('all','All')}${tab('leather','Leather')}${tab('canvas','Canvas')}${tab('collar','Dog collars')}</div>
+    <div class="tbl-wrap">${table(['Item',{n:'Sold, last 90 days'},...M.map(m=>({n:m.lab+' (LY)'})),...M.map(m=>({n:m.lab+' forecast'})),{n:'Customer orders'},{n:'On hand + WIP'},{n:'To build, next 26 wks'}],
+      fgRows.map(r=>[r.i.name,{n:fmtN(r.last90)},...r.ly.map(v=>({n:v==null?'—':fmtN(v)})),...r.mo.map(v=>({n:fmtN(v)})),{n:r.committed||'—'},{n:fmtN(r.oh+r.wip)},{h:r.build?`<div style="text-align:right"><b>${fmtN(r.build)}</b></div>`:'<div style="text-align:right">—</div>'}])
+      .concat([[{h:'<b>Total</b>'},{n:fmtN(sum(fgRows,r=>r.last90))},...M.map((m,k)=>({n:fmtN(sum(fgRows,r=>r.ly[k]||0))})),...M.map((m,k)=>({n:fmtN(sum(fgRows,r=>r.mo[k]))})),{n:fmtN(sum(fgRows,r=>r.committed))},{n:fmtN(sum(fgRows,r=>r.oh+r.wip))},{n:fmtN(sum(fgRows,r=>r.build))}]]))}</div>
+    <div class="muted" style="font-size:12px;margin-top:8px"><b>How the forecast works:</b> seasonal index = each calendar month's daily sales ÷ the average daily sales over the past year (e.g. December is ${P.idx[12]?P.idx[12].toFixed(2):'—'}×, January ${P.idx[1]?P.idx[1].toFixed(2):'—'}×). Each product's base rate = its last 90 days of sales with the seasonal effect removed. Forecast = base rate × the seasonal index for each future day. LY = same month last year.
+      To build = planned work orders: when projected finished stock (on hand + WIP − customer orders − forecast) would fall below safety stock, plan a batch of at least the EOQ. Those builds drive the parts above.</div></div>`;
+},
+
+catalog(){
+  const f=catFilter, q=f.q.trim().toLowerCase(), store=catStore, plan=Object.fromEntries(fgPlan().map(r=>[r.i.sku,r]));
+  let list=db.items.filter(i=>i.type==='Finished').map(i=>({i,info:catInfo(i.sku)}))
+    .filter(x=>f.cat==='all'||x.info.cat===f.cat).filter(x=>!q||(x.i.name+' '+x.i.sku+' '+x.info.detail).toLowerCase().includes(q));
+  if(f.stock) list=list.filter(x=>plan[x.i.sku].oh-plan[x.i.sku].committed<plan[x.i.sku].ss);
+  if(f.sort==='low') list.sort((a,b)=>a.i.price-b.i.price); else if(f.sort==='high') list.sort((a,b)=>b.i.price-a.i.price);
+  else if(f.sort==='stock') list.sort((a,b)=>totalOnHand(a.i.sku)-totalOnHand(b.i.sku));
+  const tab=(v,l)=>`<button type="button" class="choice ${f.cat===v?'selected':''}" onclick="catFilter.cat='${v}';render()">${l}</button>`;
+  const stores=db.locations.filter(l=>l.type==='Store');
+  return `<h1>Product Catalog</h1><div class="sub">Every belt and collar we sell, with live stock by location, margin, and the pickup date to quote a customer.</div>
+  <div class="card"><div class="choice-row" style="margin-bottom:12px">${tab('all','All')}${tab('leather','Leather belts')}${tab('canvas','Canvas belts')}${tab('collar','Dog collars')}</div>
+    <div class="cat-filters">
+      <div style="flex:2"><label>Search</label><input placeholder="Name, SKU, color, buckle…" value="${esc(f.q)}" onchange="catFilter.q=this.value;render()"></div>
+      <div><label>Quote pickup at</label><select onchange="catStore=this.value;render()">${opts(stores,'id',l=>l.name,store)}</select></div>
+      <div><label>Sort</label><select onchange="catFilter.sort=this.value;render()">${[['feat','Featured'],['stock','Lowest stock first'],['low','Price: low to high'],['high','Price: high to low']].map(([v,l])=>`<option value="${v}" ${f.sort===v?'selected':''}>${l}</option>`).join('')}</select></div>
+      <div style="flex:0;white-space:nowrap;align-self:center"><label style="display:flex;gap:6px;align-items:center;margin:18px 0 0"><input type="checkbox" style="width:auto" ${f.stock?'checked':''} onchange="catFilter.stock=this.checked;render()"> Below safety stock only</label></div></div>
+    <div class="muted" style="font-size:12px">${list.length} item${list.length===1?'':'s'}</div></div>
+  ${list.length? `<div class="cat-grid">${list.map(({i,info})=>{ const r=plan[i.sku], photo=SHOP_PHOTOS[i.sku], cost=unitCost(i.sku), margin=i.price? (i.price-cost)/i.price : 0;
+    const pill= r.need? `<span class="pill warn">Build ${r.need}</span>` : r.belowSS? '<span class="pill bad">Below safety stock</span>' : '<span class="pill ok">OK</span>';
+    const pend=db.work_orders.some(w=>w.sku===i.sku&&w.status==='Pending approval');
+    return `<div class="cat-card">${photo?`<img src="${photo}" alt="${esc(i.name)}" loading="lazy">`:`<div class="about-ph" style="aspect-ratio:1/1;border-radius:0">${esc(i.name)}</div>`}
+      <div class="cat-body"><div class="nm">${esc(i.name)}</div><div class="dt">${esc(i.sku)} · ${esc(info.detail)}</div>
+        <div class="pr">${money(i.price)}</div><div class="dt">Cost ${money(cost)} · ${Math.round(margin*100)}% margin</div>
+        <table style="font-size:12px;margin:2px 0"><tr>${db.locations.map(l=>`<td class="muted">${l.id}</td>`).join('')}<td class="muted">On orders</td></tr>
+          <tr>${db.locations.map(l=>`<td><b>${onHand(i.sku,l.id)}</b></td>`).join('')}<td><b>${r.committed||0}</b></td></tr></table>
+        <div>${pill}${pend?' <span class="pill info">WO awaiting approval</span>':''}</div>
+        <div class="dt">Safety stock ${r.ss} · reorder at ${r.rop} · EOQ ${r.eoq||'—'}</div>
+        <div class="dt">Quote for 1 at ${esc(loc(store).name.split(',')[0])}: <b>${fmtDay(lineEta(i.sku,1,store).when)}</b></div>
+        <div class="acts"><button class="sm" onclick="catSell('${i.sku}')">Sales order</button><button class="ghost sm" onclick="catBuild('${i.sku}',${r.need||r.eoq||20})">Work order</button></div></div></div>`; }).join('')}</div>`
+    : '<div class="card"><span class="muted">No items match. Try a different filter.</span></div>'}`;
+},
+
+myreturns(){
+  const u=Auth.user(), mine=db.sales.filter(x=>x.customer===u.customer&&x.source!=='Exchange'&&rrLeftAny(x)).reverse(), d=rrDraft;
+  const x=db.sales.find(v=>v.id===d.saleId&&v.customer===u.customer), line=x&&x.lines.find(l=>l.sku===d.sku);
+  const reqs=(db.return_requests||[]).filter(r=>r.customer===u.customer).slice().reverse(), fin=db.items.filter(i=>i.type==='Finished');
+  const left=line? rrLeft(x,line.sku) : 0, unit=line? rrUnit(x,line) : 0, sum=x&&line? rrTotals(x,d.units.map(z=>({...z,sku:line.sku,unit}))) : null;
+  return `<h1>Returns & exchanges</h1><div class="sub">Send us a request. We'll review it, then refund you or swap your belt. If the new belt costs more, you pay the difference here.</div>
+  <div class="card"><h2>Start a request</h2><div class="row">
+    <div style="flex:2"><label>Purchase</label><select onchange="rrDraft={saleId:this.value,sku:'',n:0,units:[]};render()"><option value="">Choose a receipt…</option>${mine.map(v=>`<option value="${v.id}" ${v.id===d.saleId?'selected':''}>${esc(v.id)} · ${esc(v.date)} · ${esc(loc(v.store).name.split(',')[0])} · ${money(v.total)}</option>`).join('')}</select></div>
+    ${x?`<div style="flex:2"><label>Item</label><select onchange="rrDraft.sku=this.value;rrSetN(0)"><option value="">Choose an item…</option>${x.lines.filter(l=>rrLeft(x,l.sku)>0).map(l=>`<option value="${l.sku}" ${l.sku===d.sku?'selected':''}>${esc(item(l.sku).name)} (bought ${l.qty})</option>`).join('')}</select></div>`:''}
+    ${line?`<div style="max-width:160px"><label>How many?</label><select onchange="rrSetN(+this.value)"><option value="0">Choose…</option>${[...Array(left)].map((_,k)=>`<option value="${k+1}" ${d.n===k+1?'selected':''}>${k+1}</option>`).join('')}</select></div>`:''}</div>
+    ${!mine.length?'<div class="muted" style="margin-top:10px">You have no purchases that can be returned.</div>':''}
+    ${line&&d.n? `<table style="margin-top:14px"><tr><th>Belt</th><th>What would you like?</th><th>Reason</th><th>Exchange for</th><th class="n">Difference</th></tr>
+      ${d.units.map((z,k)=>{ const diff=z.action==='exchange'&&z.exch? round2((item(z.exch).price-unit)*(1+x.taxRate)) : -round2(unit*(1+x.taxRate));
+        return `<tr><td>#${k+1} · ${esc(item(line.sku).name)}</td>
+        <td><select style="min-width:200px" onchange="rrDraft.units[${k}].action=this.value;render()"><option value="refund" ${z.action==='refund'?'selected':''}>Return for refund</option><option value="exchange" ${z.action==='exchange'?'selected':''}>Exchange for another belt</option></select></td>
+        <td><select onchange="rrDraft.units[${k}].reason=this.value;render()">${reasonOpts('return').replace(`value="${z.reason}"`,`value="${z.reason}" selected`)}</select></td>
+        <td>${z.action==='exchange'?`<select onchange="rrDraft.units[${k}].exch=this.value;render()"><option value="">Choose a belt…</option>${fin.map(i=>`<option value="${i.sku}" ${z.exch===i.sku?'selected':''}>${esc(i.name)} · ${money(i.price)}</option>`).join('')}</select>`:'<span class="muted">—</span>'}</td>
+        <td class="n" style="color:${diff>0?'var(--bad)':'var(--ok)'}">${z.action==='exchange'&&!z.exch?'—':(diff>0?'You pay ':'Back to you ')+money(Math.abs(diff))}</td></tr>`; }).join('')}</table>
+      <table class="totals" style="margin-top:12px;max-width:380px;margin-left:auto">
+        <tr><td>Refund for returned belts (incl. tax)</td><td class="n">${money(sum.refund)}</td></tr>
+        <tr><td>Exchange belts (incl. tax)</td><td class="n">${money(sum.exch)}</td></tr>
+        <tr class="grand"><td>${sum.net>0?'You pay':'You get back'}</td><td class="n">${money(Math.abs(sum.net))}</td></tr></table>
+      <div class="muted" style="font-size:12px;margin-top:6px">Refund is ${money(unit)} per belt (what you paid, after any discount) plus ${(x.taxRate*100).toFixed(3).replace(/\.?0+$/,'')}% tax. Exchanges are charged at today's price.</div>
+      <div style="margin-top:12px"><button onclick="rrSubmit()">Send request</button></div>` : ''}</div>
+  <div class="card"><h2>My requests</h2>${reqs.length? table(['Request','Date','Receipt','Belts','Status',{n:'Amount'},''],reqs.map(r=>[r.id,r.date,r.saleId,
+      {h:rrLinesHTML(r)},{h:statusPill(r.status)+(r.note?`<div class="muted" style="font-size:11px">${esc(r.note)}</div>`:'')},
+      {h:`<div style="text-align:right">${r.net>0?'You pay ':'Back to you '}${money(Math.abs(r.net))}</div>`},
+      {h: r.status==='Awaiting payment'? `<button class="sm" onclick="rrPayOpen='${r.id}';render()">Pay ${money(r.net)}</button>` : r.paid? `<span class="pill ok">Paid ${esc(r.paid.date)}</span>` : ''}]))
+    : '<span class="muted">No requests yet.</span>'}</div>
+  ${rrPayOpen? (()=>{ const r=db.return_requests.find(z=>z.id===rrPayOpen); return r&&r.status==='Awaiting payment'? `<div class="card" style="max-width:440px;border-color:var(--brown)"><h2>Pay the difference for ${esc(r.id)}</h2>
+    <div style="margin-bottom:10px">Amount due: <b>${money(r.net)}</b></div>
+    <div style="margin-bottom:10px"><label>Payment method</label><select id="rrMethod"><option>Card on file</option><option>Debit card</option><option>PayPal</option></select></div>
+    <div class="muted" style="font-size:12px;margin-bottom:12px">Class demo: no real payment is taken.</div>
+    <button onclick="rrPay('${r.id}')">Pay ${money(r.net)}</button> <button class="ghost" onclick="rrPayOpen=null;render()">Cancel</button></div>` : ''; })() : ''}`;
+},
+
+story(admin){
   const pic=(src,alt,label)=> src? `<img class="about-img" src="${src}" alt="${esc(alt)}">` : `<div class="about-ph" role="img" aria-label="${esc(alt)}">${esc(label)}</div>`;
   const card=(t,b)=>`<div class="custom-card"><h2>${t}</h2><p class="body">${b}</p></div>`;
   return `<div class="about">
   <section class="about-hero"><div><h1>A Perfect Fit, Every Notch of the Way</h1><p>Ratchet belts built to fit you, not the other way around.</p>
-    <button onclick="location.hash='shop'">Find Your Fit</button></div>
-    ${pic(ABOUT_PHOTOS.belt,'Fourward Belt Co. ratchet belt','Belt photo')}</section>
+    ${admin?'':`<button onclick="location.hash='shop'">Find Your Fit</button>`}</div>
+    ${ABOUT_PHOTOS.belt? pic(ABOUT_PHOTOS.belt,'Fourward Belt Co. ratchet belt','') : aboutCollage()}</section>
   <section class="custom-card"><h2>Who We Are</h2><p class="body">Fourward Belt Co. makes ratchet belts in leather and canvas, plus dog collars to match. We design and assemble every belt at our Houston workshop. You can find us in our Louisville and Oklahoma City stores.</p></section>
   <section class="custom-card"><h2>Why Ratchet?</h2><p class="body">Everyone knows the problem: one hole is too tight, the next one is too loose, and the fit you want is somewhere in between. Our belts don't have holes. A hidden ratchet track inside the strap adjusts in small, precise steps. Slide the strap through the buckle until it feels right and it locks in place. To release it, flip the buckle lever. You get a perfect fit at breakfast, after lunch, and every day after that.</p></section>
   <h2 style="margin:22px 0 12px">What We Stand For</h2>
@@ -1100,7 +1237,7 @@ story(){
   <section class="custom-card"><h2>Meet the Team</h2><div class="about-team">
     ${ABOUT_PHOTOS.team? `<img class="about-img about-team-img" src="${ABOUT_PHOTOS.team}" alt="The Fourward Belt Co. team">` : pic('','The Fourward Belt Co. team','Team photo')}
     <p class="body">We're a small team that got tired of choosing between too tight and too loose, so we built something better. Every belt we sell is one we'd wear ourselves.</p></div></section>
-  <section class="custom-card about-cta"><h2>Ready for a better fit?</h2><button onclick="location.hash='shop'">Find Your Fit</button></section>
+  ${admin?'':`<section class="custom-card about-cta"><h2>Ready for a better fit?</h2><button onclick="location.hash='shop'">Find Your Fit</button></section>`}
   </div>`;
 },
 
@@ -1115,7 +1252,7 @@ portal(){
             : o.status==='Ready'? '<span class="pill ok">Ready now</span>' : o.status==='Placed'? `~${fmtDay(o.eta||o.due||addDays(o.date,1))}` : o.fulfilled? 'Picked up '+fmtDay(o.fulfilled) : '—'}]; }))
     : '<span class="muted">No pickup orders yet. Visit the Shop to place one.</span>'}</div>
   <div class="card"><h2>Receipts</h2>${mine.length? table(['Receipt','Date','Store',{n:'Items'},{n:'Total'},''],
-    mine.map(x=>[x.id,x.date,loc(x.store).name,{n:x.lines.reduce((a,l)=>a+l.qty,0)},{n:money(x.total)},{h:`<button class="ghost sm" onclick="viewReceipt='${x.id}';render()">View</button>`}]))
+    mine.map(x=>[x.id,x.date,loc(x.store).name,{n:x.lines.reduce((a,l)=>a+l.qty,0)},{n:money(x.total)},{h:`<button class="ghost sm" onclick="viewReceipt='${x.id}';render()">View</button>${x.source!=='Exchange'&&rrLeftAny(x)?` <button class="ghost sm" onclick="rrStart('${x.id}')">Return / exchange</button>`:''}`}]))
     : '<span class="muted">No purchases yet.</span>'}</div>
   ${open? `<div class="card" style="max-width:420px">${receiptHTML(open)}</div>`:''}`;
 },
@@ -1131,11 +1268,11 @@ account(){
     <button>Update password</button></form></div>`;
 },
 
-about(){ return `<h1>About</h1><div class="card">
+about(){ return VIEWS.story(true)+`<div class="about" style="margin-top:14px"><div class="card"><h2>About this ERP</h2>
   <p><b>Fourward Belt Co. ERP</b> is a class project for Dr. Wright.</p>
   <p>Built with Claude + Supabase.</p>
   <p class="muted">Locations: ${db.locations.map(l=>esc(l.name)+' ('+esc(l.type)+')').join(' · ')}</p>
-  <button class="ghost" onclick="resetData()">Reset demo data</button></div>`; },
+  <button class="ghost" onclick="resetData()">Reset demo data</button></div></div>`; },
 };
 
 /* ---------- Shared bits ---------- */
@@ -1153,6 +1290,8 @@ function salesTable(list){
 /* Money totals, net of returns. Returned items reverse revenue + COGS;
    damaged returns become a write-off (a loss). */
 let finFrom='', finTo='';
+function finSetYear(y){ finFrom=y? y+'-01-01' : ''; finTo=y? y+'-12-31' : ''; render(); }
+function finSetMonth(y,m){ if(!y) return; if(!m||m==='x') return finSetYear(y); finFrom=`${y}-${m}-01`; const e=new Date(+y,+m,0); finTo=`${y}-${m}-${String(e.getDate()).padStart(2,'0')}`; render(); }
 function totals(list=db.sales, rets=db.returns||[], woList=null){
   const gross=list.reduce((a,x)=>a+x.subtotal-x.discount,0), refunds=rets.reduce((a,r)=>a+r.refundSub,0);
   const cogs=list.reduce((a,x)=>a+x.cogs,0)-rets.reduce((a,r)=>a+r.cogs,0);
@@ -1265,8 +1404,8 @@ function orderPartsFor(id){
   loadNextPO(); location.hash='purchasing'; render();
 }
 function loadNextPO(){ const q=poQueue.shift(); if(!q) return false;
-  poDraft={supplier:q.supplier,lines:q.lines,mrp:{},ref:'For sales order '+q.ref};
-  flash={text:`Draft PO for ${sup(q.supplier).name} filled in for ${q.ref}. Check the quantities, then Send PO.`+(poQueue.length?` ${poQueue.length} more supplier${poQueue.length>1?'s':''} after this.`:'')};
+  poDraft={supplier:q.supplier,lines:q.lines,mrp:{},ref:q.ref==='forecast'?'Forecast':'For sales order '+q.ref};
+  flash={text:`Draft PO for ${sup(q.supplier).name} filled in ${q.ref==='forecast'?'from the forecast':'for '+q.ref}. Check the quantities, then Send PO.`+(poQueue.length?` ${poQueue.length} more supplier${poQueue.length>1?'s':''} after this.`:'')};
   return true; }
 function createPO(){
   const d=poDraft; if(!d||!d.lines.length){ flash={bad:true,text:'Add at least one line.'}; return render(); }
@@ -1809,10 +1948,26 @@ const BULK_COMP={'LS-MW-BLK':500,'LS-MW-BRN':400,'LS-WN-BLK':400,'LS-WN-BRN':300
   'TH-BLK':6000,'TH-BRN':5000,'TH-WHT':2000,'TH-TAN':2000,'TH-GRY':2000,'TH-NVY':1000,'RT-PLS':2000,
   'BK-SLV-W':900,'BK-SLV-N':400,'BK-GLD-W':400,'BK-GLD-N':300,'BK-BLK-W':600,'BK-DOG-BLK':300,'BK-DOG-BRN':300};
 function bulkStock(){
+  const sh=storeShare();
   Object.entries(BULK_FG).forEach(([sku,[h,l,o]])=>{ if(!item(sku)) return; const v=db.inventory[sku]||(db.inventory[sku]={HOU:0,LOU:0,OKC:0});
-    v.HOU=Math.max(v.HOU||0,h); v.LOU=Math.max(v.LOU||0,l); v.OKC=Math.max(v.OKC||0,o); });
+    const tot=l+o, lou=Math.max(4,Math.round(tot*sh[sku].LOU)), okc=Math.max(4,tot-lou);
+    v.HOU=Math.max(v.HOU||0,h); v.LOU=Math.max(v.LOU||0,lou); v.OKC=Math.max(v.OKC||0,okc); });
   Object.entries(BULK_COMP).forEach(([sku,h])=>{ if(!item(sku)) return; const v=db.inventory[sku]||(db.inventory[sku]={HOU:0,LOU:0,OKC:0}); v.HOU=Math.max(v.HOU||0,h); });
-  db.stock_v=1;
+  db.stock_v=2;
+}
+/* Each store's share of the last 90 days of unit sales, per item (falls back to 50/50). */
+function storeShare(){
+  const since=addDays(today(),-90), u={};
+  db.sales.filter(x=>x.date>=since&&x.source!=='Exchange').forEach(x=>x.lines.forEach(l=>{ u[l.sku]=u[l.sku]||{LOU:0,OKC:0}; if(u[l.sku][x.store]!=null) u[l.sku][x.store]+=l.qty; }));
+  const out={}; db.items.forEach(i=>{ const x=u[i.sku]||{LOU:0,OKC:0}, t=x.LOU+x.OKC; out[i.sku]= t? {LOU:x.LOU/t,OKC:x.OKC/t} : {LOU:.5,OKC:.5}; });
+  return out;
+}
+/* v1 gave both stores identical stock. Re-split untouched store stock by each store's sales. */
+function resplitStores(){
+  const sh=storeShare();
+  Object.entries(BULK_FG).forEach(([sku,[h,l,o]])=>{ const v=db.inventory[sku]; if(!v||v.LOU!==l||v.OKC!==o) return;
+    const tot=l+o, lou=Math.max(4,Math.round(tot*sh[sku].LOU)); v.LOU=lou; v.OKC=Math.max(4,tot-lou); });
+  db.stock_v=2;
 }
 
 /* ---------- Reason codes ---------- */
@@ -1924,7 +2079,92 @@ function shopSelection(){
   }
   return {sku,detail,buckleLabel};
 }
+/* About hero: four catalog photos (leather, women's, canvas, dog collar) */
+function aboutCollage(){
+  const picks=[['FB-ML-BLK',"Men's leather"],['FB-WL-BRN',"Women's leather"],['FB-CV-TAN-S','Canvas'],['FD-COL-BRN','Dog collar']].filter(([k])=>SHOP_PHOTOS[k]);
+  if(!picks.length) return `<div class="about-ph" role="img" aria-label="Fourward Belt Co. ratchet belt">Belt photo</div>`;
+  return `<div class="about-collage" role="img" aria-label="Fourward Belt Co. ratchet belt">${picks.map(([k,l])=>`<figure><img src="${SHOP_PHOTOS[k]}" alt="${esc(item(k)?.name||l)}" loading="lazy"><figcaption>${esc(l)}</figcaption></figure>`).join('')}</div>`;
+}
 function shopSet(key,value){shopConfig[key]=value;render();}
+/* ---------- Catalog helpers ---------- */
+let catFilter={cat:'all',q:'',sort:'feat',stock:false}, catStore='LOU';
+/* ---------- Forecasting (feeds purchasing) ---------- */
+let fcCat='all';
+const FC_WEEKS=26, MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+function fcPlan(){
+  const T=today(), sales=db.sales.filter(x=>x.source!=='Exchange'), first=sales.map(x=>x.date).sort()[0]||T;
+  // seasonal index by calendar month, from units per covered day
+  const mu={}, md={}; for(let d=first; d<T; d=addDays(d,1)){ const m=+d.slice(5,7); md[m]=(md[m]||0)+1; }
+  const daily={}; sales.forEach(x=>{ if(x.date>=T) return; const m=+x.date.slice(5,7), u=x.lines.reduce((a,l)=>a+l.qty,0); mu[m]=(mu[m]||0)+u; daily[x.date]=(daily[x.date]||0)+u; });
+  const totDays=Object.values(md).reduce((a,b)=>a+b,0)||1, avg=Object.values(mu).reduce((a,b)=>a+b,0)/totDays||1, idx={};
+  for(let m=1;m<=12;m++) idx[m]= md[m]&&mu[m]? (mu[m]/md[m])/avg : 1;
+  // per-product base rate (last 90 days, de-seasonalised)
+  const since=addDays(T,-90); let idxSum=0; for(let d=since; d<T; d=addDays(d,1)) idxSum+=idx[+d.slice(5,7)];
+  const u90={}; sales.filter(x=>x.date>=since&&x.date<T).forEach(x=>x.lines.forEach(l=>u90[l.sku]=(u90[l.sku]||0)+l.qty));
+  const fin=db.items.filter(i=>i.type==='Finished'), H=FC_WEEKS*7, days=[...Array(H)].map((_,k)=>addDays(T,k));
+  const m0=new Date(T+'T12:00:00'), months=[0,1,2].map(k=>{ const d=new Date(m0.getFullYear(),m0.getMonth()+k,1); const y=d.getFullYear(), m=d.getMonth()+1, n=new Date(y,m,0).getDate();
+    return {y,m,n,key:`${y}-${String(m).padStart(2,'0')}`,lab:MON[m-1]+' '+String(y).slice(2),total:0}; });
+  const plan=Object.fromEntries(fgPlan().map(r=>[r.i.sku,r]));
+  const fg=fin.map(i=>{ const base=(u90[i.sku]||0)/(idxSum||1), r=plan[i.sku];
+    const perDay=days.map(d=>base*idx[+d.slice(5,7)]);
+    const mo=months.map(M=>Math.round(base*idx[M.m]*M.n));
+    const ly=months.map(M=>{ const k=`${M.y-1}-${String(M.m).padStart(2,'0')}`, s0=sales.filter(x=>x.date.startsWith(k)); if(!s0.length) return null;
+      const cov=Object.keys(daily).length? Math.max(1,[...Array(M.n)].map((_,j)=>`${k}-${String(j+1).padStart(2,'0')}`).filter(d=>d>=first&&d<T).length) : M.n;
+      return Math.round(s0.reduce((a,x)=>a+x.lines.filter(l=>l.sku===i.sku).reduce((b,l)=>b+l.qty,0),0)*M.n/cov); });
+    // weekly planned builds: keep projected stock ≥ safety stock, in EOQ batches
+    let avail=r.oh+r.wip-r.committed; const builds=Array(FC_WEEKS).fill(0);
+    for(let w=0;w<FC_WEEKS;w++){ avail-=perDay.slice(w*7,w*7+7).reduce((a,b)=>a+b,0);
+      if(avail<r.ss){ const b=Math.ceil(Math.max(r.eoq||0,r.ss-avail)/5)*5; builds[w]+=b; avail+=b; } }
+    return {i,base,perDay,mo,ly,last90:u90[i.sku]||0,oh:r.oh,wip:r.wip,committed:r.committed,ss:r.ss,builds,build:builds.reduce((a,b)=>a+b,0)}; });
+  months.forEach((M,k)=>M.total=fg.reduce((a,r)=>a+r.mo[k],0));
+  // components: weekly usage from planned builds + approved/pending WOs not yet released
+  const eo=Object.fromEntries(eoqRows().map(r=>[r.i.sku,r]));
+  const comps=db.items.filter(i=>i.type==='Component').map(i=>{
+    const use=Array(FC_WEEKS).fill(0);
+    fg.forEach(f=>(db.boms[f.i.sku]||[]).filter(p=>p.sku===i.sku).forEach(p=>f.builds.forEach((b,w)=>use[w]+=b*p.qty)));
+    db.work_orders.filter(w=>['Pending approval','Planned'].includes(w.status)).forEach(w=>(db.boms[w.sku]||[]).filter(p=>p.sku===i.sku).forEach(p=>use[0]+=p.qty*w.qty));
+    const rec=Array(FC_WEEKS).fill(0); let onOrder=0;
+    db.purchase_orders.filter(p=>p.sku===i.sku&&p.status==='Sent').forEach(p=>{ const q=p.qty-(p.qtyReceived||0); if(q<=0) return; onOrder+=q; const w=Math.max(0,Math.floor(dDiff(p.expected,T)/7)); if(w<FC_WEEKS) rec[w]+=q; });
+    const oh=onHand(i.sku,'HOU'), lead=leadDays(i), total=use.reduce((a,b)=>a+b,0), dailyUse=total/H, ss=Math.ceil(dailyUse*lead*SAFETY);
+    let proj=oh, lowW=null, short=0;
+    for(let w=0;w<FC_WEEKS;w++){ proj+=rec[w]-use[w]; if(proj<ss&&lowW==null) lowW=w; }
+    if(lowW!=null) short=Math.max(0,ss-proj);
+    const step=i.unit==='yd'?50:5, e=eo[i.sku]?.rec||0, qty=lowW==null?0:Math.ceil(Math.max(e,short)/step)*step;
+    const lowDate=lowW==null?null:addDays(T,lowW*7), orderBy=lowDate?addDays(lowDate,-lead):null;
+    const status=!orderBy?'ok':orderBy<T?'now':orderBy<=addDays(T,7)?'week':orderBy<=addDays(T,21)?'soon':'later';
+    return {i,oh,onOrder,use,use90:Math.round(total),cover:dailyUse?(oh+onOrder)/dailyUse/7:null,ss,lowDate,orderBy:orderBy&&orderBy<T?T:orderBy,late:orderBy&&orderBy<T,qty,status}; })
+    .sort((a,b)=>(a.orderBy||'9999')<(b.orderBy||'9999')?-1:1);
+  // last 12 months of actual units (partial months scaled)
+  const hist=[]; for(let k=12;k>=1;k--){ const d=new Date(m0.getFullYear(),m0.getMonth()-k,1), y=d.getFullYear(), m=d.getMonth()+1, key=`${y}-${String(m).padStart(2,'0')}`, n=new Date(y,m,0).getDate();
+    const cov=[...Array(n)].map((_,j)=>`${key}-${String(j+1).padStart(2,'0')}`).filter(x=>x>=first&&x<T).length, u=Object.entries(daily).filter(([dd])=>dd.startsWith(key)).reduce((a,[,v])=>a+v,0);
+    hist.push({lab:MON[m-1]+' '+String(y).slice(2),v:cov?Math.round(u*n/cov):0}); }
+  const sumDays=n=>Math.round(fg.reduce((a,f)=>a+f.perDay.slice(0,n).reduce((x,y)=>x+y,0),0));
+  return {idx,months,fg,comps,hist,next30:sumDays(30),next90:sumDays(90)};
+}
+/* Draft POs (one per supplier) for every part due this week; send them one by one on Purchasing. */
+function fcOrderDue(){
+  const due=fcPlan().comps.filter(c=>['now','week'].includes(c.status)&&c.qty), by={};
+  due.forEach(c=>(by[c.i.supplier]=by[c.i.supplier]||[]).push({sku:c.i.sku,qty:c.qty}));
+  poQueue=Object.entries(by).map(([supplier,lines])=>({supplier,lines,ref:'forecast'}));
+  if(!poQueue.length){ flash={text:'Nothing is due this week.'}; return render(); }
+  loadNextPO(); flash.text=flash.text.replace('for sales order forecast','from the forecast').replace('for forecast','from the forecast'); location.hash='purchasing'; render();
+}
+function catSell(sku){ soDraft={...soDraft,store:catStore,lines:[...soDraft.lines.filter(l=>l.sku!==sku),{sku,qty:1}]}; location.hash='pickups'; }
+function catBuild(sku,qty){ woForm={...woForm,sku,qty}; location.hash='production'; }
+const CAT_COLOR={BLK:'Black',BRN:'Brown',WHT:'White',TAN:'Tan',GRY:'Grey',NVY:'Navy blue'};
+function catInfo(sku){
+  const p=sku.split('-');
+  if(p[0]==='FD') return {cat:'collar',detail:`Camo canvas strap · ${p[2]==='BLK'?'black':'brown'} buckle and thread`};
+  if(p[1]==='CV') return {cat:'canvas',detail:`Unisex canvas · ${CAT_COLOR[p[2]].toLowerCase()} strap · ${p[3]==='S'?'silver':'black'} buckle`};
+  const men=p[1]==='ML'; return {cat:'leather',detail:`${men?"Men's wide":"Women's narrow"} leather · ${p[2]==='BLK'?'silver':'gold'} buckle`};
+}
+function catCustomize(sku){
+  const p=sku.split('-');
+  if(p[0]==='FD') Object.assign(shopConfig,{kind:'collar',collar:p[2]});
+  else if(p[1]==='CV') Object.assign(shopConfig,{kind:'belt',collection:'canvas',color:p[2],canvasBuckle:p[3]});
+  else Object.assign(shopConfig,{kind:'belt',collection:'leather',gender:p[1]==='ML'?'men':'women',color:p[2]});
+  location.hash='shop';
+}
 
 /* Live product preview. Belts are drawn from the selection (strap color,
    material, width, buckle finish), so every combo in the catalog has a
@@ -1992,7 +2232,7 @@ const committedQty=sku=>{ const it=item(sku); if(!it) return 0;
   return db.work_orders.filter(w=>w.status==='Planned').reduce((a,w)=>a+(db.boms[w.sku]||[]).filter(p=>p.sku===sku).reduce((b,p)=>b+p.qty*w.qty,0),0); };
 const available=(sku,store)=>Math.max(0,onHand(sku,store)-reserved(sku,store));
 function shortages(o){ return o.lines.map(l=>({sku:l.sku,need:l.qty-onHand(l.sku,o.store)})).filter(x=>x.need>0); }
-function statusPill(st){ const c={Placed:'info',Ready:'warn','Picked up':'ok',Fulfilled:'ok',Closed:'info',Sent:'warn',Received:'ok',Cancelled:'bad',Planned:'info',Released:'warn','In progress':'warn',Completed:'ok','Pending approval':'warn',Rejected:'bad',Backorder:'warn'}[st]||'info'; return `<span class="pill ${c}">${esc(st)}</span>`; }
+function statusPill(st){ const c={Placed:'info',Ready:'warn','Picked up':'ok',Fulfilled:'ok',Closed:'info',Sent:'warn',Received:'ok',Cancelled:'bad',Planned:'info',Released:'warn','In progress':'warn',Completed:'ok','Pending approval':'warn',Rejected:'bad',Backorder:'warn',Requested:'warn','Awaiting payment':'warn'}[st]||'info'; return `<span class="pill ${c}">${esc(st)}</span>`; }
 /* ---------- Customer-facing availability (Amazon-style) ----------
    Uses the same live inventory as the ERP: store stock minus open pickup
    orders, plus Houston finished goods that open orders haven't already
@@ -2398,6 +2638,59 @@ function lowStockRows(){
   return out;
 }
 
+/* ---------- Customer return requests ---------- */
+let rrDraft={saleId:'',sku:'',n:0,units:[]}, rrPayOpen=null;
+const rrUnit=(x,l)=>l.price*(1-(x.subtotal? x.discount/x.subtotal : 0));
+const rrPending=(saleId,sku)=>(db.return_requests||[]).filter(r=>r.saleId===saleId&&['Requested','Awaiting payment'].includes(r.status)).reduce((a,r)=>a+r.units.filter(u=>u.sku===sku).length,0);
+function rrLeft(x,sku){ const l=x.lines.filter(z=>z.sku===sku).reduce((a,z)=>a+z.qty,0); return Math.max(0,l-returnedQty(x.id,sku)-rrPending(x.id,sku)); }
+const rrLeftAny=x=>x.lines.some(l=>rrLeft(x,l.sku)>0);
+function rrStart(saleId){ rrDraft={saleId,sku:'',n:0,units:[]}; location.hash='myreturns'; }
+function rrSetN(n){ const d=rrDraft; d.n=n; d.units=[...Array(n)].map((_,k)=>d.units[k]||{action:'refund',reason:'',exch:''}); render(); }
+function rrTotals(x,units){ const t=1+x.taxRate;
+  const refund=round2(units.reduce((a,u)=>a+u.unit*t,0)), exch=round2(units.filter(u=>u.action==='exchange'&&u.exch).reduce((a,u)=>a+item(u.exch).price*t,0));
+  return {refund,exch,net:round2(exch-refund)}; }
+function rrLinesHTML(r){ return r.units.map((u,k)=>`#${k+1} ${esc(item(u.sku).name)} → ${u.action==='exchange'?`exchange for <b>${esc(item(u.exch).name)}</b>`:'<b>refund</b>'} <span class="muted">(${esc(u.reason)})</span>`).join('<br>'); }
+function rrSubmit(){
+  const u=Auth.user(), d=rrDraft, x=db.sales.find(v=>v.id===d.saleId&&v.customer===u.customer), line=x?.lines.find(l=>l.sku===d.sku);
+  if(!x||!line||!d.n){ flash={bad:true,text:'Pick a purchase, an item and how many.'}; return render(); }
+  if(d.units.some(z=>!z.reason)){ flash={bad:true,text:'Pick a reason for every belt.'}; return render(); }
+  if(d.units.some(z=>z.action==='exchange'&&!z.exch)){ flash={bad:true,text:'Pick the belt you want for every exchange.'}; return render(); }
+  if(d.n>rrLeft(x,line.sku)){ flash={bad:true,text:'That is more than can still be returned.'}; return render(); }
+  const unit=round2(rrUnit(x,line)), units=d.units.map(z=>({sku:line.sku,unit,action:z.action,reason:z.reason,exch:z.action==='exchange'?z.exch:null}));
+  const t=rrTotals(x,units); db.return_requests ||= [];
+  const r={id:nextId('RR-'),date:today(),createdAt:nowISO(),customer:u.customer,saleId:x.id,store:x.store,units,refund:t.refund,exch:t.exch,net:t.net,status:'Requested'};
+  db.return_requests.push(r); save(); rrDraft={saleId:'',sku:'',n:0,units:[]};
+  flash={text:`Request ${r.id} sent. We'll review it soon. ${t.net>0?`Once approved, you'll pay the ${money(t.net)} difference here.`:`Once approved, ${money(-t.net)} goes back to you.`}`}; render();
+}
+/* staff side */
+function rrApprove(id){
+  const r=db.return_requests.find(z=>z.id===id); if(!r||r.status!=='Requested') return;
+  const short=[...new Set(r.units.filter(u=>u.exch).map(u=>u.exch))].filter(sku=>onHand(sku,r.store)<r.units.filter(u=>u.exch===sku).length);
+  if(short.length){ flash={bad:true,text:`Not enough ${short.map(s=>item(s).name).join(', ')} at ${loc(r.store).name} for this exchange. Transfer stock first.`}; return render(); }
+  r.approvedBy=Auth.user().email; r.approvedAt=nowISO();
+  if(r.net>0){ r.status='Awaiting payment'; save(); flash={text:`${r.id} approved. The customer has been asked to pay ${money(r.net)} in their portal.`}; return render(); }
+  rrComplete(r); save(); flash={text:`${r.id} approved and processed. ${money(-r.net)} refunded to the customer.`}; render();
+}
+function rrReject(id){ const r=db.return_requests.find(z=>z.id===id); if(!r||r.status!=='Requested') return;
+  r.status='Rejected'; r.note=($('#rrNote_'+id)?.value||'').trim()||'Not eligible for return'; r.approvedBy=Auth.user().email; save(); flash={text:`${r.id} rejected.`}; render(); }
+function rrComplete(r){
+  const x=db.sales.find(v=>v.id===r.saleId), lines=r.units.map(u=>{ const rc=reasonCode(u.reason); return {sku:u.sku,qty:1,reason:u.reason,restock:!!rc?.restock,qf:!!rc?.qf,exch:u.exch||'',unit:u.unit}; });
+  const res=doReturn(x,lines,{request:r.id}); r.status='Completed'; r.returnId=res.id; r.completed=today();
+}
+function rrPay(id){ const r=db.return_requests.find(z=>z.id===id); if(!r||r.status!=='Awaiting payment') return;
+  const short=[...new Set(r.units.filter(u=>u.exch).map(u=>u.exch))].filter(sku=>onHand(sku,r.store)<r.units.filter(u=>u.exch===sku).length);
+  if(short.length){ flash={bad:true,text:'The exchange belt just sold out at your store. We will contact you.'}; return render(); }
+  r.paid={date:today(),amount:r.net,method:$('#rrMethod')?.value||'Card on file'}; rrComplete(r); rrPayOpen=null; save();
+  flash={text:`Paid ${money(r.net)}. Your exchange is confirmed. Bring the belt${r.units.length>1?'s':''} to ${loc(r.store).name} to swap.`}; render(); }
+function rrStaffCard(){
+  const list=(db.return_requests||[]).slice().reverse(), open=list.filter(r=>['Requested','Awaiting payment'].includes(r.status));
+  return `<div class="card" style="border-color:var(--warn)"><h2>Customer return requests${open.length?` <span class="pill warn">${open.length} open</span>`:''}</h2>
+  ${list.length? `<div class="tbl-wrap">${table(['Request','Date','Customer','Receipt','Belts','Amount','Status',''],list.slice(0,15).map(r=>[r.id,r.date,esc(db.customers.find(c=>c.id===r.customer)?.name||''),r.saleId,
+    {h:rrLinesHTML(r)},{h:`${r.net>0?'Customer pays ':'Refund '}<b>${money(Math.abs(r.net))}</b>`},{h:statusPill(r.status)+(r.paid?`<div class="muted" style="font-size:11px">Paid ${esc(r.paid.date)} · ${esc(r.paid.method)}</div>`:'')+(r.returnId?`<div class="muted" style="font-size:11px">${esc(r.returnId)}</div>`:'')+(r.note?`<div class="muted" style="font-size:11px">${esc(r.note)}</div>`:'')},
+    {h: r.status==='Requested'? `<div style="display:flex;gap:4px;flex-wrap:wrap"><button class="sm" onclick="rrApprove('${r.id}')">Approve</button><input id="rrNote_${r.id}" placeholder="Reason if rejecting" style="width:150px"><button class="ghost sm" onclick="rrReject('${r.id}')">Reject</button></div>` : r.status==='Awaiting payment'? '<span class="muted" style="font-size:12px">Waiting for customer to pay</span>' : ''}]))}</div>`
+    : '<span class="muted">No requests from the customer portal yet.</span>'}
+  <div class="muted" style="font-size:12px;margin-top:8px">Approve → refunds are processed right away. If the exchange belt costs more, the request waits for the customer to pay the difference in their portal, then processes automatically. Stock, revenue, tax and COGS update the same way as an in-store return.</div></div>`;
+}
 /* ---------- Returns actions ---------- */
 let retSale=null;
 const returnedQty=(saleId,sku)=>(db.returns||[]).filter(r=>r.saleId===saleId).reduce((a,r)=>a+r.lines.filter(l=>l.sku===sku).reduce((b,l)=>b+l.qty,0),0);
@@ -2416,6 +2709,10 @@ function processReturn(){
   if(exShort.length){ flash={bad:true,text:`Not enough ${exShort.map(l=>item(l.exch).name).join(', ')} at ${loc(x.store).name} for the exchange.`}; return render(); }
   const over=lines.find(l=>l.qty>l.left);
   if(over){ flash={bad:true,text:`Only ${over.left} of ${item(over.sku).name} can still be returned.`}; return render(); }
+  const r=doReturn(x,lines); save(); retSale=null; flash={text:r.text}; render();
+}
+/* Shared by in-store returns and approved customer return requests */
+function doReturn(x,lines,extra={}){
   const refundSub=round2(lines.reduce((a,l)=>a+l.unit*l.qty,0)), tax=round2(refundSub*x.taxRate);
   const cogs=round2(lines.reduce((a,l)=>a+unitCost(l.sku)*l.qty,0));
   const writeOff=round2(lines.filter(l=>!l.restock).reduce((a,l)=>a+unitCost(l.sku)*l.qty,0));
@@ -2423,7 +2720,7 @@ function processReturn(){
   lines.forEach(l=>{ if(l.restock) moveStock(l.sku,x.store,l.qty);
     else db.adjustments.push({id:nextId('A-'),date:today(),sku:l.sku,loc:x.store,qty:0,reason:l.reason,ref:id}); });
   db.returns.push({id,date:today(),saleId:x.id,store:x.store,customer:x.customer,
-    lines:lines.map(({sku,qty,restock,reason,qf,exch})=>({sku,qty,restock,reason,qf,exch:exch||null})),refundSub,tax,total:round2(refundSub+tax),cogs,writeOff});
+    lines:lines.map(({sku,qty,restock,reason,qf,exch})=>({sku,qty,restock,reason,qf,exch:exch||null})),refundSub,tax,total:round2(refundSub+tax),cogs,writeOff,...extra});
   // exchanges: the replacement is a new sale at the same store, netted against the refund
   const ex=lines.filter(l=>l.exch);
   let exText='';
@@ -2433,7 +2730,7 @@ function processReturn(){
     const refEx=round2(ex.reduce((a,l)=>a+l.unit*l.qty,0)*(1+x.taxRate)), net=round2(sale.total-refEx);
     exText=` Exchange sale ${sale.id}: ${ex.map(l=>`${l.qty}× ${item(l.exch).name}`).join(', ')}. ${net>0?`Customer pays ${money(net)} more.`:net<0?`Customer gets ${money(-net)} back.`:'Even swap.'}`;
   }
-  save(); retSale=null; flash={text:`Return ${id} done. Refund ${money(refundSub+tax)} (incl. ${money(tax)} tax).${exText}`}; render();
+  return {id,text:`Return ${id} done. Refund ${money(refundSub+tax)} (incl. ${money(tax)} tax).${exText}`};
 }
 function receiveScan(v){
   v=(v||'').trim().toUpperCase(); const p=db.purchase_orders.find(x=>x.status==='Sent'&&x.sku===v);
@@ -2463,6 +2760,8 @@ let notifOpen=false;
 function notifs(){
   const u=Auth.user(), admin=u?.role==='admin', out=[];
   const add=(key,tone,text,href)=>out.push({key,tone,text,href});
+  (db.return_requests||[]).filter(r=>r.status==='Requested').forEach(r=>add('rr:'+r.id,'warn',`Return request ${r.id} from ${db.customers.find(c=>c.id===r.customer)?.name||''}: ${r.units.length} belt${r.units.length>1?'s':''} (${r.units.filter(u=>u.action==='exchange').length} exchange, ${r.units.filter(u=>u.action==='refund').length} refund) · needs review`,'returns'));
+  (db.return_requests||[]).filter(r=>r.paid&&r.status==='Completed'&&r.completed===today()).forEach(r=>add('rrp:'+r.id,'info',`${r.id}: customer paid ${money(r.paid.amount)} difference · exchange ready at ${loc(r.store).name.split(',')[0]}`,'returns'));
   db.work_orders.filter(w=>w.status==='Pending approval').forEach(w=>add('woa:'+w.id,'warn',`${w.id}: ${w.qty} × ${item(w.sku).name} needs ${admin?'your':'a manager\'s'} approval${w.manual?'':' (suggested by planning)'}`,'production'));
   openOrders().forEach(o=>{ const c=db.customers.find(x=>x.id===o.customer)?.name||'';
     if(o.source!=='Staff'&&o.status==='Placed') add('new:'+o.id,'info',`New customer order ${o.id} from ${c} · ${loc(o.store).name.split(',')[0]} · ${money(o.total)}`,'pickups');
@@ -2470,6 +2769,7 @@ function notifs(){
     if(o.status==='Placed'&&o.eta&&o.due&&o.eta>o.due) add('late:'+o.id,'bad',`${o.id} for ${c} won't be ready by ${o.due} (estimated ${o.eta})`,'pickups'); });
   const ss=fgPlan().filter(r=>r.belowSS); if(ss.length) add('ss:'+ss.map(r=>r.i.sku).join(','),'warn',`${ss.length} finished item${ss.length>1?'s are':' is'} below safety stock: ${ss.slice(0,4).map(r=>r.i.name).join(', ')}${ss.length>4?'…':''}`,'production');
   const low=db.items.filter(i=>i.type==='Component'&&totalOnHand(i.sku)<i.reorder); if(low.length) add('rop:'+low.map(i=>i.sku).join(','),'warn',`${low.length} component${low.length>1?'s are':' is'} below reorder point: ${low.slice(0,4).map(i=>i.sku).join(', ')}${low.length>4?'…':''}`,'mrp');
+  { const due=fcPlan().comps.filter(c=>['now','week'].includes(c.status)); if(due.length) add('fc:'+due.map(c=>c.i.sku).join(','),'warn',`Forecast: ${due.length} component${due.length>1?'s':''} should be ordered this week (${due.slice(0,3).map(c=>c.i.sku).join(', ')}${due.length>3?'…':''})`,'forecast'); }
   db.purchase_orders.filter(p=>p.status==='Sent'&&p.expected<today()).forEach(p=>add('po:'+p.id,'bad',`PO ${p.id} from ${sup(p.supplier).name} is overdue (expected ${p.expected})`,'purchasing'));
   const seen=new Set((db.notif_seen||{})[u?.email]||[]);
   return out.map(n=>({...n,unread:!seen.has(n.key)}));
@@ -2519,6 +2819,7 @@ window.addEventListener('hashchange',()=>{lastReceipt=null;viewReceipt=null;rend
   db.purchase_orders.forEach(p=>{ if(p.status==='Open') p.status='Sent'; if(p.status==='Received'&&p.qtyReceived==null) p.qtyReceived=p.qty; });
   if(!db.history_v){ addHistory(); save(); }
   if(!db.stock_v){ bulkStock(); save(); }   // one-time top-up so big orders can be filled
+  else if(db.stock_v<2){ resplitStores(); save(); }
   db.settings.ssDays ??= 7;
   if(runPlanning().length) save();           // suggest work orders for anything below its reorder point
   try{ const e=sessionStorage.getItem(SESSION_KEY); if(e && db.users.some(u=>u.email===e)) session={email:e}; }catch(e){}
