@@ -288,7 +288,6 @@ const MODULES = [
   {group:'Manufacturing', id:'factory',    name:'Smart Factory',  r:STAFF},
   {group:'Manufacturing', id:'production', name:'Work Orders',    r:STAFF},
   {group:'Manufacturing', id:'shopfloor',  name:'Scan Station',   r:STAFF},
-  {group:'Manufacturing', id:'spc',        name:'SPC',            r:STAFF},
   {group:'Purchasing',    id:'purchasing', name:'Purchasing',     r:STAFF},
   {group:'Purchasing',    id:'forecast',   name:'Forecasting',    r:STAFF},
   {group:'Purchasing',    id:'suppliers',  name:'Suppliers',      r:STAFF},
@@ -846,37 +845,47 @@ production(){
 
 /* ---------- SCAN STATION: operator terminal ---------- */
 shopfloor(){
-  const w=db.work_orders.find(x=>x.id===sf.wo), st=sf.station;
+  const w=db.work_orders.find(x=>x.id===sf.wo);
+  if(w&&(!sf.station||!w.ops.some(o=>o.wc===sf.station))){ const o=w.ops.find(o=>o.status==='Running')||w.ops.find(o=>opAvailable(o)>0); if(o) sf.station=o.wc; }
+  const st=sf.station;
   const op=w&&st? w.ops.find(o=>o.wc===st) : null;
   const avail=op? opAvailable(op):0;
-  return `<h1>Scan Station</h1><div class="sub">Scan the station sign, then the work-order traveler. A USB scanner or the camera both work.</div>
+  return `<h1>Scan Station</h1><div class="sub">Click a work order and press Done at each station, or scan the station sign and work-order label (USB scanner or camera).</div>
   <div class="card"><div class="row">
     <div style="flex:3"><label>Scan</label><div class="scanwrap"><input id="sfScan" class="bigscan" placeholder="WC-S3 or WO-1001" autofocus onkeydown="if(event.key==='Enter'){sfScan(this.value);this.value=''}">${camBtn('sfScan(c)')}</div></div>
     <div><label>Station</label><select onchange="sf.station=this.value;render()"><option value="">Pick…</option>${STATIONS.map(x=>`<option value="${x.id}" ${x.id===st?'selected':''}>${x.id} ${esc(x.name)}</option>`).join('')}</select></div>
     <div><label>Work order</label><select onchange="sf.wo=this.value;render()"><option value="">Pick…</option>${db.work_orders.filter(x=>['Released','In progress'].includes(x.status)).map(x=>`<option value="${x.id}" ${x.id===sf.wo?'selected':''}>${x.id} · ${esc(item(x.sku).name)}</option>`).join('')}</select></div>
-  </div></div>
+  </div>
+  ${(()=>{ const act=db.work_orders.filter(x=>['Released','In progress'].includes(x.status));
+    return `<div style="margin-top:12px"><div class="option-label" style="margin-top:0">Active work orders · click one (or scan its label)</div>
+      ${act.length? `<div style="display:flex;gap:8px;flex-wrap:wrap">${act.map(x=>{ const here=x.ops.find(o=>o.status==='Running')||x.ops.find(o=>opAvailable(o)>0), done=x.ops.at(-1).good+x.ops.at(-1).reworkPassed;
+        return `<button type="button" class="choice ${x.id===sf.wo?'selected':''}" style="text-align:left;line-height:1.35" onclick="sf.wo='${x.id}';sf.station='';render()"><b>${esc(x.id)}</b> · ${esc(item(x.sku).name)}<br><span style="font-size:11px;opacity:.85">${here?`${opAvailable(here)||''} at ${here.wc} ${esc(stName(here.wc))}${here.status==='Running'?' · running':''}`:'waiting'} · ${done}/${x.qty} done</span></button>`; }).join('')}</div>`
+        : '<span class="muted">No released work orders. Release one on the Work Orders page.</span>'}</div>`; })()}
+  </div>
   ${w? `<div class="card"><h2>${esc(w.id)} · ${esc(item(w.sku).name)}</h2>
     <div class="muted">Planned ${w.qty} · due ${esc(w.due)} · ${statusPill(woPill(w.status))} · routing ${w.ops.map(o=>o.wc).join(' → ')}${family(w.sku)==='collar'?' (collars skip S4)':''}</div>
-    <div class="opgrid">${w.ops.map(o=>`<div class="op ${o.wc===st?'here':''}"><b>${o.wc} ${esc(stName(o.wc))}</b><br>
+    <div class="muted" style="font-size:12px;margin:8px 0">Click a station below to work at it (or scan its sign). Units move left → right: Start, then End, at each station. When S6 ends, good belts go into stock and the work order completes.</div>
+    <div class="opgrid">${w.ops.map(o=>`<div class="op ${o.wc===st?'here':''}" style="cursor:pointer" onclick="sf.station='${o.wc}';render()"><b>${o.wc} ${esc(stName(o.wc))}</b><br>
       In ${o.qtyIn} · ready ${opAvailable(o)}<br>Good ${o.good}${o.reworkPassed?'+'+o.reworkPassed:''} · rework ${o.rework} · scrap ${o.scrap}${o.hold?`<br><span style="color:var(--bad)">On hold ${o.hold}</span>`:''}<br>
-      <span class="muted">${o.status}${o.minutes?` · ${o.minutes.toFixed(1)} min`:''}</span></div>`).join('')}</div></div>`:''}
+      <span class="muted">${o.status}${o.minutes?` · ${o.minutes.toFixed(1)} min`:''}</span>${opAvailable(o)>0&&o.status!=='Running'?'<br><b style="color:var(--brown)">▶ work here</b>':''}</div>`).join('')}</div>
+    ${['Released','In progress'].includes(w.status)?`<div style="margin-top:10px"><button class="ghost sm" onclick="sfRunAll('${w.id}')">Run all remaining stations (demo)</button> <span class="muted" style="font-size:12px">Finishes every station with all units good at standard minutes.</span></div>`:''}</div>`:''}
   ${w&&st? (!op? `<div class="msg bad">${esc(item(w.sku).name)} doesn't go through ${st} ${esc(stName(st))}${st==='S4'?' (collars have no ratchet track)':''}.</div>`
     : `<div class="card"><h2>${st} ${esc(stName(st))}</h2>
       <div class="muted" style="margin-bottom:10px">Standard ${op.std} min/unit<span class="sim">SIMULATED</span> · ${avail} unit(s) ready here${op.status==='Running'?` · running since ${fmtTime(op.runStart)}`:''}</div>
-      ${op.status!=='Running'? (avail>0? `<button onclick="startOp()">Start</button>`:`<span class="muted">${op.qtyIn===0?'Waiting for the previous station.':'Nothing left to process here.'}</span>`)
+      ${op.status!=='Running'? (avail>0? `<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><button style="font-size:16px;padding:10px 22px" onclick="sfQuick()">✓ Done: ${avail} good</button><button class="ghost" onclick="startOp()">Start (record rework/scrap)</button></div><div class="muted" style="font-size:12px;margin-top:6px">“Done” starts and ends this station in one click with all ${avail} unit(s) good, then moves you to the next station.</div>`:`<span class="muted">${op.qtyIn===0?'Waiting for the previous station.':'Nothing left to process here.'}</span>`)
       : `<div class="row">
         <div><label>Processed</label><input id="pProc" type="number" min="1" max="${avail}" value="${avail}"></div>
         <div><label>Good</label><input id="pGood" type="number" min="0" value="${avail}"></div>
         <div><label>Rework (hold)</label><input id="pRew" type="number" min="0" value="0"></div>
         <div><label>Scrap</label><input id="pScr" type="number" min="0" value="0"></div>
         <div style="flex:2"><label>Reason (if rework/scrap)</label><select id="pWhy">${reasonOpts('production')}</select></div>
-        <div style="flex:0"><button onclick="endOp()">End</button></div></div>`}
+        <div style="flex:0;white-space:nowrap"><button onclick="endOp()">End</button> <button class="ghost" onclick="$('#pProc').value=${avail};$('#pGood').value=${avail};$('#pRew').value=0;$('#pScr').value=0;endOp()">All good</button></div></div>`}
       </div>`) : ''}`;
 },
 
 /* ---------- SMART FACTORY: capacity, what-if, line balance ---------- */
 factory(){
-  const tabs=[['floor','Floor view'],['overview','Factory overview'],['balance','Line balance'],['method','Methodology']];
+  const tabs=[['floor','Floor view'],['overview','Factory overview'],['balance','Line balance'],['spc','SPC'],['method','Methodology']];
   sfUseFc=true;   // the line always runs on the forecast plan
   const FW=sfFcWeeks(); sfWeek=Math.max(0,Math.min(FW.length-1,sfWeek)); if(sfUseFc) sfScen.demand={...FW[sfWeek].daily};
   sfScen.stMin=planOn()? staffPlan({...sfScen,stMin:null}).stMin : null;
@@ -922,6 +931,7 @@ factory(){
       ${yamazumi(scen)}
       <div class="muted" style="font-size:12px;margin-top:8px">Each bar is the demand-weighted run minutes per unit at that station, split by product family (divided by parallel resources). The line is takt time. Setup minutes are daily, not per unit, so they're listed under the bars instead of stacked in. Demand is the forecast week picked above.</div></div>`;
   }
+  if(sfTab==='spc') return head+VIEWS.spc(true);
   return head+methodology();
 },
 /* ---------- PURCHASING: create + receive POs into Houston ---------- */
@@ -929,7 +939,7 @@ purchasing(){
   const comps = db.items.filter(i=>i.type==='Component');
   const late=p=>{const d=Math.round((new Date(p.received)-new Date(p.expected))/864e5);return d<=0?`<span class="pill ok">On time${d<0?` (${-d}d early)`:''}</span>`:`<span class="pill bad">${d} day${d>1?'s':''} late</span>`;};
   return `<h1>Purchasing</h1><div class="sub">Order components from suppliers. One PO per supplier, with as many component lines as you need. Status: Sent → Received → Closed. Expected date = order date + lead time.</div>
-  ${(()=>{ const due=fcPlan().comps.filter(c=>c.status==='now'||c.status==='week'); return due.length? `<div class="msg" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><span><b>Forecast:</b> ${due.length} component${due.length>1?'s':''} should be ordered this week (${due.slice(0,4).map(c=>esc(c.i.sku)).join(', ')}${due.length>4?'…':''}).</span><span><button class="sm" onclick="fcOrderDue()">Draft POs for all</button> <button class="ghost sm" onclick="location.hash='forecast'">Open Forecasting</button></span></div>` : ''; })()}
+  ${(()=>{ const due=fcPlan().comps.filter(c=>c.status==='now'||c.status==='week'); return due.length? `<div class="msg" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><span><b>Forecast:</b> ${due.length} component${due.length>1?'s':''} should be ordered this week (${due.slice(0,4).map(c=>esc(c.i.sku)).join(', ')}${due.length>4?'…':''}).</span><span><button class="sm" onclick="fcOrderDue()">Draft POs for all</button> <button class="ghost sm" onclick="location.hash='mrp'">Open MRP</button></span></div>` : ''; })()}
   ${poBuilder()}
   <div class="card"><h2>Receive by scan</h2><div class="row"><div style="max-width:360px"><label>Scan an arriving item</label><div class="scanwrap">
     <input placeholder="Scan barcode" onkeydown="if(event.key==='Enter'){receiveScan(this.value);this.value=''}">${camBtn('receiveScan(c)')}</div></div></div>
@@ -1140,13 +1150,7 @@ forecast(){
   const tab=(v,l)=>`<button type="button" class="choice ${fcCat===v?'selected':''}" onclick="fcCat='${v}';render()">${l}</button>`;
   return `<h1>Forecasting</h1><div class="sub">Demand forecast → planned production → parts to buy. Linked to <a href="#purchasing">Purchasing</a>, <a href="#mrp">MRP</a> and <a href="#production">Work Orders</a>. Updates live with every sale, order and PO.</div>
   <div class="grid g4">${kpi('Forecast demand, next 30 days',fmtN(P.next30)+' units')}${kpi('Forecast demand, next 90 days',fmtN(P.next90)+' units')}${kpi('Parts to order this week',due.length)}${kpi('Planned spend, next 30 days',money(spend30))}</div>
-  <div class="card"><h2>Upcoming orders</h2><div class="muted" style="font-size:12px;margin-bottom:8px">What to buy, and the latest day to send each PO so parts arrive before Houston runs short (order-by = date stock would drop below safety stock − supplier lead time).</div>
-    ${due.length?`<div style="margin-bottom:10px"><button onclick="fcOrderDue()">Draft POs for everything due this week (${due.length})</button></div>`:''}
-    <div class="tbl-wrap">${table(['Component','Supplier',{n:'Houston on hand'},{n:'On order'},{n:'Use, next 90 days'},{n:'Weeks of cover'},'Runs low','Order by',{n:'Suggested qty'},{n:'Cost'},'Status',''],
-      P.comps.filter(c=>c.status!=='ok').concat(P.comps.filter(c=>c.status==='ok')).map(c=>[{h:`${esc(c.i.name)}<div class="muted" style="font-size:11px">${esc(c.i.sku)}</div>`},esc(sup(c.i.supplier).name),{n:fmtN(c.oh)+(c.i.unit==='yd'?' yd':'')},{n:c.onOrder?fmtN(c.onOrder):'—'},{n:fmtN(c.use90)},
-        {n:c.cover==null?'—':c.cover>26?'26+':c.cover.toFixed(1)},c.lowDate?esc(c.lowDate):'—',{h:c.orderBy?`<b style="color:${c.status==='now'?'var(--bad)':'inherit'}">${esc(c.orderBy)}</b>`:'—'},{n:c.qty?fmtN(c.qty):'—'},{n:c.qty?money(c.qty*c.i.cost):'—'},
-        {h:`<span class="pill ${st[c.status][0]}">${st[c.status][1]}</span>`},{h:c.qty?`<button class="ghost sm" onclick="poPrefill={sku:'${c.i.sku}',qty:${c.qty}};location.hash='purchasing'">Order</button>`:''}]))}</div>
-    <div class="muted" style="font-size:12px;margin-top:8px">On order = open POs not yet received. Suggested qty = the larger of the EOQ and the shortfall over the next 26 weeks, rounded to whole packs. Status: order-by date passed → Order now; within 7 days → Order this week; within 21 days → Upcoming.</div></div>
+  <div class="msg" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><span>The parts to buy from this forecast, with order-by dates and Order buttons, are under <b>Upcoming orders</b> on the MRP page.</span><button class="sm" onclick="location.hash='mrp'">Open MRP</button></div>
   <div class="card"><h2>Demand: last 12 months and forecast</h2><div style="display:flex;align-items:flex-end;gap:6px;height:150px">${hist.map(h=>bar(h.v,h.lab,false)).join('')}${M.map(m=>bar(m.total,m.lab,true)).join('')}</div>
     <div class="muted" style="font-size:12px;margin-top:8px">Solid bars = actual units sold. Dashed bars = forecast. Partial months are scaled to a full month. This month's forecast is for the whole month.</div></div>
   <div class="card"><h2>Forecast by product</h2><div class="choice-row" style="margin-bottom:10px">${tab('all','All')}${tab('leather','Leather')}${tab('canvas','Canvas')}${tab('collar','Dog collars')}</div>
@@ -1157,7 +1161,7 @@ forecast(){
       To build = planned work orders: when projected finished stock (on hand + WIP − customer orders − forecast) would fall below safety stock, plan a batch of at least the EOQ. Those builds drive the parts above.</div></div>`;
 },
 
-spc(){
+spc(inTab){
   const S=spcStats(), L=S.lim, last=S.rows.at(-1), d=spcDraft;
   const woOpts=db.work_orders.filter(w=>['Released','In progress','Completed'].includes(w.status)).slice(-40).reverse();
   const stat=!last?'—':last.out.length?'<span class="pill bad">Out of control</span>':'<span class="pill ok">In control</span>';
@@ -1169,7 +1173,7 @@ spc(){
         <td class="n" style="color:${dev!=null&&Math.abs(dev)>SPC_TOL?'var(--bad)':'inherit'}">${dev==null?'—':(dev>=0?'+':'')+dev.toFixed(2)}</td>
         <td><select onchange="spcDraft.res[${k}]=this.value;render()"><option value="pass" ${d.res[k]==='pass'?'selected':''}>Pass</option>${DEFECTS.map(([c,t])=>`<option value="${c}" ${d.res[k]===c?'selected':''}>Defect: ${esc(t)}</option>`).join('')}</select></td></tr>`; }).join('')}</table></div>
       <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap"><button onclick="spcSave()">Save sample</button><button class="ghost" onclick="spcDemoFill()">Fill demo measurements</button><button class="ghost" onclick="spcDraft=null;render()">Cancel</button></div></div>` : '';
-  return `<h1>Statistical Process Control</h1><div class="sub">Random samples of ${SPC_N} belts from Houston production: measure, inspect, and chart them so the process stays in control.</div>
+  return `${inTab?`<div class="muted" style="margin-bottom:12px">Statistical process control: random samples of ${SPC_N} belts from Houston production, measured and inspected, charted so the process stays in control.</div>`:`<h1>Statistical Process Control</h1><div class="sub">Random samples of ${SPC_N} belts from Houston production: measure, inspect, and chart them so the process stays in control.</div>`}
   <div class="grid g4">${kpi('Samples taken',S.rows.length)}${kpi('Latest sample',last?last.id:'—')}${kpi('Process status',last?(last.out.length?'Out of control':'In control'):'—')}${kpi('Defect rate (all samples)',S.rows.length?pct(S.pAll):'—')}${kpi('Process capability Cpk',S.cpk==null?'—':S.cpk.toFixed(2))}${kpi('Out-of-control samples',S.rows.filter(r=>r.out.length).length)}</div>
   <div class="card"><h2>Take a quality check</h2><div class="row">
     <div style="flex:2"><label>Work order to sample</label><select id="spcWo">${woOpts.map(w=>`<option value="${w.id}">${esc(w.id)} · ${esc(item(w.sku).name)} · ${w.qty} units · ${esc(w.status)}</option>`).join('')}</select></div>
@@ -1898,7 +1902,41 @@ function endOp(){
   passForward(w,o,good);
   w.events.push({t:end,e:'end',wc:o.wc,proc,good,rew,scr,why});
   checkComplete(w); save();
-  flash={text:`${o.wc}: ${good} good${rew?`, ${rew} on hold (${why})`:''}${scr?`, ${scr} scrapped (${why})`:''}.`}; render();
+  const i=w.ops.indexOf(o), next=w.ops[i+1];
+  let tail='';
+  if(w.status==='Completed') tail=` ${w.id} is complete: ${fmtN(w.ops.at(-1).good+w.ops.at(-1).reworkPassed)} belts added to ${loc(w.loc||'HOU').name} stock.`;
+  else if(next&&good&&opAvailable(o)===0){ sf.station=next.wc; tail=` ${good} now ready at ${next.wc} ${stName(next.wc)}. Click Start.`; }
+  else if(!next&&good) tail=` ${good} belts added to ${loc(w.loc||'HOU').name} stock.`;
+  flash={text:`${o.wc}: ${good} good${rew?`, ${rew} on hold (${why})`:''}${scr?`, ${scr} scrapped (${why})`:''}.`+tail}; render();
+}
+/* One click at a station: start + end with every waiting unit good (time = standard minutes) */
+function sfQuick(){
+  const w=db.work_orders.find(x=>x.id===sf.wo), o=w&&w.ops.find(x=>x.wc===sf.station); if(!o||o.status==='Running') return;
+  const av=opAvailable(o); if(av<1) return;
+  const start=new Date(), end=new Date(start.getTime()+o.std*av*60000);
+  o.start ||= start.toISOString(); o.end=end.toISOString(); o.minutes+=o.std*av; o.good+=av; o.runStart=null; o.status='Done';
+  w.status='In progress'; w.events.push({t:start.toISOString(),e:'start',wc:o.wc}); w.events.push({t:o.end,e:'end',wc:o.wc,proc:av,good:av,rew:0,scr:0,why:''});
+  passForward(w,o,av); checkComplete(w); save();
+  const next=w.ops[w.ops.indexOf(o)+1];
+  if(w.status==='Completed'){ flash={text:`${o.wc}: ${av} good. ${w.id} is complete: ${fmtN(w.ops.at(-1).good+w.ops.at(-1).reworkPassed)} × ${item(w.sku).name} added to ${loc(w.loc||'HOU').name} stock.`};
+    const nxt=db.work_orders.find(x=>['Released','In progress'].includes(x.status)); sf={station:'',wo:nxt?nxt.id:''}; }
+  else if(next){ sf.station=next.wc; flash={text:`${o.wc}: ${av} good. Now at ${next.wc} ${stName(next.wc)}: ${opAvailable(next)} ready.`}; }
+  else flash={text:`${o.wc}: ${av} good.`};
+  render();
+}
+/* Demo shortcut: run every remaining station with all units good, at standard minutes */
+function sfRunAll(id){
+  const w=db.work_orders.find(x=>x.id===id); if(!w||!['Released','In progress'].includes(w.status)) return;
+  let t=new Date();
+  w.ops.forEach(o=>{ const av=opAvailable(o); if(o.status==='Running'||av<=0) return;
+    const start=t.toISOString(); t=new Date(t.getTime()+o.std*av*60000); const end=t.toISOString();
+    o.start ||= start; o.end=end; o.minutes+=o.std*av; o.good+=av; o.status='Done'; o.runStart=null;
+    w.events.push({t:start,e:'start',wc:o.wc}); w.events.push({t:end,e:'end',wc:o.wc,proc:av,good:av,rew:0,scr:0,why:''});
+    passForward(w,o,av); });
+  w.status=w.ops.some(o=>o.status==='Running')?'In progress':w.status==='Released'?'In progress':w.status; checkComplete(w); save();
+  flash= w.status==='Completed'? {text:`${w.id} ran through every station (standard times, all good). ${fmtN(w.ops.at(-1).good+w.ops.at(-1).reworkPassed)} × ${item(w.sku).name} added to ${loc(w.loc||'HOU').name} stock. Work order completed.`}
+    : {bad:true,text:`${w.id} moved forward, but some units are still running or on hold, so it isn't complete yet.`};
+  render();
 }
 function passForward(w,o,n){
   if(!n) return; const i=w.ops.indexOf(o);
@@ -2386,6 +2424,24 @@ function fcPlan(){
   const sumDays=n=>Math.round(fg.reduce((a,f)=>a+f.perDay.slice(0,n).reduce((x,y)=>x+y,0),0));
   return {idx,months,fg,comps,hist,next30:sumDays(30),next90:sumDays(90)};
 }
+function fcUpcomingCard(){
+  const P=fcPlan(), st={now:['bad','Order now'],week:['warn','Order this week'],soon:['info','Upcoming'],later:['ok','Later'],ok:['ok','Covered']};
+  const due=P.comps.filter(c=>['now','week'].includes(c.status));
+  return `<div class="card"><h2>Upcoming orders</h2><div class="muted" style="font-size:12px;margin-bottom:8px">What to buy, and the latest day to send each PO so parts arrive before Houston runs short (order-by = date stock would drop below safety stock − supplier lead time).</div>
+    <div style="margin-bottom:10px;display:flex;gap:8px;flex-wrap:wrap">${due.length?`<button onclick="fcOrderDue()">Order everything due this week (${due.length})</button>`:''}<button class="ghost" onclick="fcOrderSel()">Order selected</button></div>
+    <div class="tbl-wrap">${table([{h:'<input type="checkbox" style="width:auto" title="Select all with a suggested qty" onchange="document.querySelectorAll(\'.fcsel\').forEach(x=>x.checked=this.checked)">'},'Component','Supplier',{n:'Houston on hand'},{n:'On order'},{n:'Use, next 90 days'},{n:'Weeks of cover'},'Runs low','Order by',{n:'Suggested qty'},{n:'Cost'},'Status',''],
+      P.comps.filter(c=>c.status!=='ok').concat(P.comps.filter(c=>c.status==='ok')).map(c=>[{h:c.qty?`<input type="checkbox" class="fcsel" style="width:auto" value="${c.i.sku}" ${['now','week'].includes(c.status)?'checked':''}>`:''},{h:`${esc(c.i.name)}<div class="muted" style="font-size:11px">${esc(c.i.sku)}</div>`},esc(sup(c.i.supplier).name),{n:fmtN(c.oh)+(c.i.unit==='yd'?' yd':'')},{n:c.onOrder?fmtN(c.onOrder):'—'},{n:fmtN(c.use90)},
+        {n:c.cover==null?'—':c.cover>26?'26+':c.cover.toFixed(1)},c.lowDate?esc(c.lowDate):'—',{h:c.orderBy?`<b style="color:${c.status==='now'?'var(--bad)':'inherit'}">${esc(c.orderBy)}</b>`:'—'},{n:c.qty?fmtN(c.qty):'—'},{n:c.qty?money(c.qty*c.i.cost):'—'},
+        {h:`<span class="pill ${st[c.status][0]}">${st[c.status][1]}</span>`},{h:c.qty?`<div style="display:flex;gap:4px;align-items:center"><input id="fcq_${c.i.sku}" type="number" min="1" value="${c.qty}" style="width:80px;text-align:right"><button class="sm" onclick="poPrefill={sku:'${c.i.sku}',qty:Math.max(1,Math.floor(+$('#fcq_${c.i.sku}').value||${c.qty}))};location.hash='purchasing'">Order</button></div>`:''}]))}</div>
+    <div class="muted" style="font-size:12px;margin-top:8px">On order = open POs not yet received. Suggested qty = the larger of the EOQ and the shortfall over the next 26 weeks, rounded to whole packs. Status: order-by date passed → Order now; within 7 days → Order this week; within 21 days → Upcoming.</div></div>`;
+}
+function fcOrderSel(){
+  const sel=[...document.querySelectorAll('.fcsel:checked')].map(x=>x.value), by={};
+  if(!sel.length){ flash={bad:true,text:'Tick at least one part to order.'}; return render(); }
+  const P=fcPlan(); sel.forEach(sku=>{ const c=P.comps.find(z=>z.i.sku===sku); if(!c) return; const q=Math.max(1,Math.floor(+($('#fcq_'+sku)?.value||c.qty)));
+    (by[c.i.supplier]=by[c.i.supplier]||[]).push({sku,qty:q}); });
+  poQueue=Object.entries(by).map(([supplier,lines])=>({supplier,lines,ref:'forecast'})); loadNextPO(); location.hash='purchasing'; render();
+}
 /* Draft POs (one per supplier) for every part due this week; send them one by one on Purchasing. */
 function fcOrderDue(){
   const due=fcPlan().comps.filter(c=>['now','week'].includes(c.status)&&c.qty), by={};
@@ -2802,7 +2858,7 @@ function mrpPlanView(){
   const incomplete=recs.some(r=>!(r.cost>0)), total=recs.reduce((a,r)=>a+r.estCost,0);
   const soIn=new Set(m.soLines.filter(s=>s.req<=m.hEnd).map(s=>s.o.id));
   const cards=`<div class="grid g4" style="grid-template-columns:repeat(4,minmax(0,1fr))">${kpi('Confirmed sales orders in horizon',soIn.size)}${m.fcOn?kpi('Forecast units, next 4 weeks',fmtN(m.fcRows.reduce((a,x)=>a+x.fc,0))):''}${kpi('Components required',m.rows.filter(r=>r.gross).length)}
-    ${kpi('Components short',recs.length)}${kpi('Purchasing recommendations',recs.length)}${kpi('Urgent / overdue',urgent.length)}
+    ${kpi('Components short',recs.length)}${kpi('Parts to order this week',fcPlan().comps.filter(c=>['now','week'].includes(c.status)).length)}${kpi('Urgent / overdue',urgent.length)}
     ${kpi('Est. purchasing cost',money(total)+(incomplete?' *':''))}${kpi('Late incoming POs',lateIn)}${kpi('Records missing info',m.warnings.length)}</div>`;
   // overview: net purchasing requirement per week
   const ov=active.length? `<div class="tbl-wrap">${table(['Component',...[0,1,2,3].map(k=>({h:`<div style="text-align:right">Week ${k+1}</div><div style="text-align:right" class="muted" style="font-size:11px;font-weight:400">${m.wkStart(k).slice(5)} – ${addDays(m.wkStart(k),6).slice(5)}</div>`})),{n:'Total to buy'},'Status'],
@@ -2871,9 +2927,8 @@ function mrpPlanView(){
     ${cards}${incomplete?'<div class="muted" style="font-size:12px">* Some components have no unit cost, so the estimate is incomplete.</div>':''}
     ${mps}
     <div class="card"><h2>4-week overview — net purchasing requirements</h2>${ov}</div>
+    ${fcUpcomingCard()}
     ${detail}
-    <div class="card"><h2>Purchasing recommendations</h2>${filt}${det}
-      <div class="muted" style="font-size:12px;margin-top:8px">Flow: confirmed sales orders − finished belts already in stock or being built (each unit allocated once) = belts to build → × bill of materials = gross component need on the material required date (customer needed-by date − build lead time) → − Houston inventory − open POs that arrive in time = net requirement. Order by = material required date − supplier lead time. Estimated cost is a planning figure only; nothing is booked until a PO is sent.</div></div>
     ${W}`;
 }
 
@@ -3023,7 +3078,7 @@ let notifOpen=false;
 function notifs(){
   const u=Auth.user(), admin=u?.role==='admin', out=[];
   const add=(key,tone,text,href)=>out.push({key,tone,text,href});
-  { const S=spcStats(), last=S.rows.at(-1); if(last&&last.out.length&&!last.note) add('spc:'+last.id,'bad',`SPC: sample ${last.id} (${last.wo}) is out of control (${last.out.join('; ')}). Find and record the cause.`,'spc'); }
+  { const S=spcStats(), last=S.rows.at(-1); if(last&&last.out.length&&!last.note) add('spc:'+last.id,'bad',`SPC: sample ${last.id} (${last.wo}) is out of control (${last.out.join('; ')}). Find and record the cause.`,'factory:spc'); }
   (db.return_requests||[]).filter(r=>r.status==='Requested').forEach(r=>add('rr:'+r.id,'warn',`Return request ${r.id} from ${db.customers.find(c=>c.id===r.customer)?.name||''}: ${r.units.length} belt${r.units.length>1?'s':''} (${r.units.filter(u=>u.action==='exchange').length} exchange, ${r.units.filter(u=>u.action==='refund').length} refund) · needs review`,'returns'));
   (db.return_requests||[]).filter(r=>r.paid&&r.status==='Completed'&&r.completed===today()).forEach(r=>add('rrp:'+r.id,'info',`${r.id}: customer paid ${money(r.paid.amount)} difference · exchange ready at ${loc(r.store).name.split(',')[0]}`,'returns'));
   db.work_orders.filter(w=>w.status==='Pending approval').forEach(w=>add('woa:'+w.id,'warn',`${w.id}: ${w.qty} × ${item(w.sku).name} needs ${admin?'your':'a manager\'s'} approval${w.manual?'':' (suggested by planning)'}`,'production'));
@@ -3033,13 +3088,13 @@ function notifs(){
     if(o.status==='Placed'&&o.eta&&o.due&&o.eta>o.due) add('late:'+o.id,'bad',`${o.id} for ${c} won't be ready by ${o.due} (estimated ${o.eta})`,'pickups'); });
   const ss=fgPlan().filter(r=>r.belowSS); if(ss.length) add('ss:'+ss.map(r=>r.i.sku).join(','),'warn',`${ss.length} finished item${ss.length>1?'s are':' is'} below safety stock: ${ss.slice(0,4).map(r=>r.i.name).join(', ')}${ss.length>4?'…':''}`,'production');
   const low=db.items.filter(i=>i.type==='Component'&&totalOnHand(i.sku)<i.reorder); if(low.length) add('rop:'+low.map(i=>i.sku).join(','),'warn',`${low.length} component${low.length>1?'s are':' is'} below reorder point: ${low.slice(0,4).map(i=>i.sku).join(', ')}${low.length>4?'…':''}`,'mrp');
-  { const due=fcPlan().comps.filter(c=>['now','week'].includes(c.status)); if(due.length) add('fc:'+due.map(c=>c.i.sku).join(','),'warn',`Forecast: ${due.length} component${due.length>1?'s':''} should be ordered this week (${due.slice(0,3).map(c=>c.i.sku).join(', ')}${due.length>3?'…':''})`,'forecast'); }
+  { const due=fcPlan().comps.filter(c=>['now','week'].includes(c.status)); if(due.length) add('fc:'+due.map(c=>c.i.sku).join(','),'warn',`Forecast: ${due.length} component${due.length>1?'s':''} should be ordered this week (${due.slice(0,3).map(c=>c.i.sku).join(', ')}${due.length>3?'…':''})`,'mrp'); }
   db.purchase_orders.filter(p=>p.status==='Sent'&&p.expected<today()).forEach(p=>add('po:'+p.id,'bad',`PO ${p.id} from ${sup(p.supplier).name} is overdue (expected ${p.expected})`,'purchasing'));
   const seen=new Set((db.notif_seen||{})[u?.email]||[]);
   return out.map(n=>({...n,unread:!seen.has(n.key)}));
 }
 function notifRead(){ const u=Auth.user(); db.notif_seen ||= {}; db.notif_seen[u.email]=notifs().map(n=>n.key); save(); render(); }
-function notifGo(href){ notifOpen=false; location.hash=href; render(); }
+function notifGo(href){ notifOpen=false; const [h,t]=href.split(':'); if(t) sfTab=t; location.hash=h; render(); }
 function notifPanel(){
   const list=notifs(), tone={info:'var(--brown)',warn:'var(--warn)',bad:'var(--bad)'};
   return `<div class="card" style="border-color:var(--brown)"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><h2 style="margin:0">Notifications</h2>
@@ -3073,7 +3128,7 @@ function render(){
   $('#view').innerHTML = msg + (notifOpen&&STAFF.includes(u.role)? notifPanel() : '') + VIEWS[cur]();
   drawBarcodes();
 }
-window.addEventListener('hashchange',()=>{lastReceipt=null;viewReceipt=null;render();});
+window.addEventListener('hashchange',()=>{ if(location.hash==='#spc'){ sfTab='spc'; location.hash='factory'; return; }lastReceipt=null;viewReceipt=null;render();});
 (async()=>{
   showLoader('Loading…');
   await cloudStart();   // shared data first, so the upgrade steps below also apply to it
