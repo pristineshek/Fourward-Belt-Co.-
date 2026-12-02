@@ -754,7 +754,7 @@ inventory(){
   let rows = db.items.filter(i=>(f.type==='All'||i.type===f.type) && (i.sku+i.name).toLowerCase().includes(f.q.toLowerCase()));
   if(isStore) rows=rows.filter(i=>i.type==='Finished');   // stores only carry finished goods
   const sh=isStore? storeShare() : null, plan=isStore? Object.fromEntries(fgPlan().map(r=>[r.i.sku,r])) : null;
-  const locView= L? `<div class="card"><div class="tbl-wrap">${table(['SKU','Item','Unit',{n:'On hand'},...(isStore?[{n:'On open orders'},{n:'Available'},{n:'Store safety stock'}]:[{n:'Committed'},{n:'Reorder point'}]),{n:'Value at cost'},'Status'],
+  const locView= L? `<div class="card">${isStore?`<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px;flex-wrap:wrap"><span class="muted" style="font-size:13px">Shelf runs short when open orders claim the stock. Restock tops ${esc(L.name)} up to open orders + normal shelf stock from Houston.</span><button class="sm" onclick="restockBtn('${L.id}')">Restock from Houston</button></div>`:''}<div class="tbl-wrap">${table(['SKU','Item','Unit',{n:'On hand'},...(isStore?[{n:'On open orders'},{n:'Available'},{n:'Store safety stock'}]:[{n:'Committed'},{n:'Reorder point'}]),{n:'Value at cost'},'Status'],
       rows.map(i=>{ const oh=onHand(i.sku,L.id), val=Math.max(0,oh)*unitCost(i.sku);
         if(isStore){ const res=reserved(i.sku,L.id), av=oh-res, ss=Math.ceil((plan[i.sku]?.ss||0)*sh[i.sku][L.id]);
           return [i.sku,i.name,i.unit,{n:oh},{n:res||'—'},{n:av},{n:ss},{n:money(val)},{h: av<0?'<span class="pill bad">Short for orders</span><div class="muted" style="font-size:11px">Transfer from Houston</div>' : oh<=0?'<span class="pill bad">Out</span>' : av<ss?'<span class="pill warn">Low · restock from Houston</span>':'<span class="pill ok">OK</span>'}]; }
@@ -1936,7 +1936,7 @@ function addHistory(){
   wos.sort((p,q)=>p.created<q.created?-1:1);
   db.sales=sales.concat(db.sales); db.returns=rets.concat(db.returns||[]); db.purchase_orders=pos.concat(db.purchase_orders);
   db.adjustments=adj.concat(db.adjustments); db.work_orders=wos.concat(db.work_orders||[]); db.history_v=4; db.seq=Math.max(db.seq,10000);
-  startingLevels(rnd); seedOpenOrders(); bulkStock();
+  startingLevels(rnd); seedOpenOrders(); bulkStock(); restockStores(); db.stock_v=3;
 }
 /* Bulk-ready stock: enough on hand for a large wholesale order (e.g. 150+ belts).
    Tops up to these levels; never lowers stock that is already higher. Best sellers get the most. */
@@ -1955,6 +1955,19 @@ function bulkStock(){
   Object.entries(BULK_COMP).forEach(([sku,h])=>{ if(!item(sku)) return; const v=db.inventory[sku]||(db.inventory[sku]={HOU:0,LOU:0,OKC:0}); v.HOU=Math.max(v.HOU||0,h); });
   db.stock_v=2;
 }
+/* Store shelf target = normal shelf stock (bulk level split by sales) + units promised to open orders at that store.
+   Tops the store up from Houston's free stock and logs each move as a transfer. */
+function shelfTarget(sku,store,sh){ const b=BULK_FG[sku]; if(!b) return 0; const tot=b[1]+b[2]; return Math.max(4,Math.round(tot*(sh||storeShare())[sku][store])); }
+function restockStores(only){
+  const sh=storeShare(), moved=[];
+  db.locations.filter(l=>l.type==='Store'&&(!only||l.id===only)).forEach(l=>db.items.filter(i=>i.type==='Finished').forEach(i=>{
+    const need=reserved(i.sku,l.id)+shelfTarget(i.sku,l.id,sh)-onHand(i.sku,l.id), q=Math.min(need,Math.max(0,onHand(i.sku,'HOU')));
+    if(q<=0) return; moveStock(i.sku,'HOU',-q); moveStock(i.sku,l.id,q);
+    db.transfers.push({id:nextId('T-'),date:today(),sku:i.sku,from:'HOU',to:l.id,qty:q,ref:'Store restock'}); moved.push({sku:i.sku,to:l.id,q}); }));
+  return moved;
+}
+function restockBtn(store){ const m=restockStores(store); save();
+  flash={text: m.length? `Moved ${m.reduce((a,x)=>a+x.q,0)} units from Houston to ${loc(store).name} (${m.length} items) so the shelf covers open orders plus normal stock.` : `${loc(store).name} already has enough on the shelf.`}; render(); }
 /* Each store's share of the last 90 days of unit sales, per item (falls back to 50/50). */
 function storeShare(){
   const since=addDays(today(),-90), u={};
@@ -2820,6 +2833,7 @@ window.addEventListener('hashchange',()=>{lastReceipt=null;viewReceipt=null;rend
   if(!db.history_v){ addHistory(); save(); }
   if(!db.stock_v){ bulkStock(); save(); }   // one-time top-up so big orders can be filled
   else if(db.stock_v<2){ resplitStores(); save(); }
+  if(db.stock_v<3){ restockStores(); db.stock_v=3; save(); }   // stores cover open orders + shelf stock
   db.settings.ssDays ??= 7;
   if(runPlanning().length) save();           // suggest work orders for anything below its reorder point
   try{ const e=sessionStorage.getItem(SESSION_KEY); if(e && db.users.some(u=>u.email===e)) session={email:e}; }catch(e){}
