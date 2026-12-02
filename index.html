@@ -1178,6 +1178,11 @@ spc(inTab){
   <div class="card"><h2>Take a quality check</h2><div class="row">
     <div style="flex:2"><label>Work order to sample</label><select id="spcWo">${woOpts.map(w=>`<option value="${w.id}">${esc(w.id)} · ${esc(item(w.sku).name)} · ${w.qty} units · ${esc(w.status)}</option>`).join('')}</select></div>
     <div style="flex:0"><button onclick="spcStart($('#spcWo').value)">Pick random sample of ${SPC_N}</button></div></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px;padding-top:12px;border-top:1px solid var(--line)">
+      <b style="font-size:13px">Auto-generate:</b>
+      <button class="ghost" onclick="spcAuto(30,false)">Add 30 samples</button>
+      <button class="ghost" onclick="spcAuto(30,true)">Start fresh with 30 samples</button>
+      <span class="muted" style="font-size:12px">Each sample = ${SPC_N} random units from a random recent work order, with simulated widths (σ ≈ 0.12 mm) and ~3% defects. “Start fresh” replaces the sample history and sets new control limits from the first 20.</span></div>
     <div class="muted" style="font-size:12px;margin-top:8px">Each check = one subgroup of ${SPC_N} randomly selected units. Record strap width for each (variable data → X̄ and R charts) and pass/defect with a code (attribute data → p-chart and Pareto).</div></div>
   ${draft}
   <div class="card"><h2>X̄ chart · average strap-width deviation per sample (mm)</h2>${spcChart(S.rows.map(r=>({lab:r.id,v:r.xbar,bad:r.out.some(o=>o.startsWith('X'))})),L.xbb,L.xUCL,L.xLCL,2)}
@@ -2371,6 +2376,21 @@ function spcStart(woId){
   const n=Math.min(SPC_N,w.qty), units=[]; while(units.length<n){ const u=1+Math.floor(Math.random()*w.qty); if(!units.includes(u)) units.push(u); }
   units.sort((a,b)=>a-b); db.spc ||= [];
   spcDraft={id:'QC-'+String(1001+db.spc.length),wo:w.id,sku:w.sku,qty:w.qty,units,meas:units.map(()=>''),res:units.map(()=>'pass')}; render();
+}
+function spcAuto(n,fresh){
+  const pool=db.work_orders.filter(w=>['Completed','In progress','Released'].includes(w.status)&&w.qty>=SPC_N).slice(-60);
+  if(!pool.length){ flash={bad:true,text:'No work orders with at least '+SPC_N+' units to sample.'}; return render(); }
+  const nrm=()=>Math.sqrt(-2*Math.log(Math.random()||1e-9))*Math.cos(2*Math.PI*Math.random());
+  const DW=[['STITCH_FAIL',5],['SURFACE_DEFECT',3],['TRACK_MISALIGN',2],['CUT_SHORT',2],['BUCKLE_FAIL',1],['WRONG_THREAD',1]], tw=DW.reduce((a,x)=>a+x[1],0);
+  const pick=()=>{ let r=Math.random()*tw; for(const [k,v] of DW){ if((r-=v)<0) return k; } return DW[0][0]; };
+  if(fresh){ db.spc=[]; delete db.spcBase; }
+  const start=db.spc.length, t0=new Date();
+  for(let k=0;k<n;k++){ const w=pool[Math.floor(Math.random()*pool.length)], units=[];
+    while(units.length<SPC_N){ const u=1+Math.floor(Math.random()*w.qty); if(!units.includes(u)) units.push(u); } units.sort((a,b)=>a-b);
+    const d=fresh? addDays(today(),-(n-1-k)) : today();
+    db.spc.push({id:'QC-'+String(1001+start+k),date:d,wo:w.id,sku:w.sku,qty:w.qty,units,meas:units.map(()=>+(SPC_NOM(w.sku)+nrm()*0.12).toFixed(2)),res:units.map(()=>Math.random()<0.03?pick():'pass'),by:'auto-generated'}); }
+  save(); const S=spcStats(), ooc=S.rows.slice(start).filter(r=>r.out.length);
+  flash={text:`${n} samples generated (${fmtN(n*SPC_N)} belts measured). ${ooc.length? `${ooc.length} out of control: ${ooc.map(r=>r.id).join(', ')}. Record a cause in the sample log.` : 'All in control.'} Cpk ${S.cpk==null?'—':S.cpk.toFixed(2)}.`}; render();
 }
 function spcDemoFill(){ const d=spcDraft; if(!d) return; const nrm=()=>Math.sqrt(-2*Math.log(Math.random()||1e-9))*Math.cos(2*Math.PI*Math.random());
   d.meas=d.units.map(()=>(SPC_NOM(d.sku)+nrm()*0.12).toFixed(2)); d.res=d.units.map(()=>Math.random()<0.03?DEFECTS[2][0]:'pass'); render(); }
