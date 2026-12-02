@@ -2145,7 +2145,7 @@ function addHistory(){
   wos.sort((p,q)=>p.created<q.created?-1:1);
   db.sales=sales.concat(db.sales); db.returns=rets.concat(db.returns||[]); db.purchase_orders=pos.concat(db.purchase_orders);
   db.adjustments=adj.concat(db.adjustments); db.work_orders=wos.concat(db.work_orders||[]); db.history_v=4; db.seq=Math.max(db.seq,10000);
-  startingLevels(rnd); seedOpenOrders(); bulkStock(); restockStores(); db.stock_v=3;
+  startingLevels(rnd); seedOpenOrders(); leanStock();
 }
 /* Bulk-ready stock: enough on hand for a large wholesale order (e.g. 150+ belts).
    Tops up to these levels; never lowers stock that is already higher. Best sellers get the most. */
@@ -2166,7 +2166,22 @@ function bulkStock(){
 }
 /* Store shelf target = normal shelf stock (bulk level split by sales) + units promised to open orders at that store.
    Tops the store up from Houston's free stock and logs each move as a transfer. */
-function shelfTarget(sku,store,sh){ const b=BULK_FG[sku]; if(!b) return 0; const tot=b[1]+b[2]; return Math.max(4,Math.round(tot*(sh||storeShare())[sku][store])); }
+/* Store shelf = about 2 weeks of that store's own sales (last 90 days), at least 3 */
+function storeDaily(){ const since=addDays(today(),-90), u={};
+  db.sales.filter(x=>x.date>=since&&x.source!=='Exchange').forEach(x=>x.lines.forEach(l=>{ u[l.sku]=u[l.sku]||{LOU:0,OKC:0}; if(u[l.sku][x.store]!=null) u[l.sku][x.store]+=l.qty/90; })); return u; }
+let _sd=null;
+function shelfTarget(sku,store){ const d=(_sd||storeDaily())[sku]; return Math.max(3,Math.round((d?.[store]||0)*14)); }
+/* Lean stock: finished goods ≈ safety stock + half an EOQ batch in total (stores hold ~2 weeks + open orders, Houston the rest);
+   components ≈ reorder point + half the EOQ order (the average level in the EOQ model). Overwrites current levels. */
+function leanStock(){
+  _sd=storeDaily(); const plan=Object.fromEntries(fgPlan().map(r=>[r.i.sku,r])), stores=db.locations.filter(l=>l.type==='Store');
+  db.items.filter(i=>i.type==='Finished').forEach(i=>{ const r=plan[i.sku], v=db.inventory[i.sku]||(db.inventory[i.sku]={HOU:0,LOU:0,OKC:0});
+    let shelf=0; stores.forEach(l=>{ const q=shelfTarget(i.sku,l.id)+reserved(i.sku,l.id); v[l.id]=q; shelf+=shelfTarget(i.sku,l.id); });
+    v.HOU=Math.max(r.ss, r.ss+Math.ceil((r.eoq||0)/2)-shelf); });
+  eoqRows().forEach(r=>{ const step=r.i.unit==='yd'?50:5, v=db.inventory[r.i.sku];
+    v.HOU=Math.max(step, Math.ceil(((r.rop||0)+(r.rec||0)/2)/step)*step); db.locations.filter(l=>l.id!=='HOU').forEach(l=>v[l.id]=0); });
+  _sd=null; db.stock_v=4;
+}
 function restockStores(only){
   const sh=storeShare(), moved=[];
   db.locations.filter(l=>l.type==='Store'&&(!only||l.id===only)).forEach(l=>db.items.filter(i=>i.type==='Finished').forEach(i=>{
@@ -3160,9 +3175,8 @@ window.addEventListener('hashchange',()=>{ if(location.hash==='#spc'){ sfTab='sp
   db.orders.forEach(o=>{ if(o.status==='Picked up') o.status='Fulfilled'; });
   db.purchase_orders.forEach(p=>{ if(p.status==='Open') p.status='Sent'; if(p.status==='Received'&&p.qtyReceived==null) p.qtyReceived=p.qty; });
   if(!db.history_v){ addHistory(); save(); }
-  if(!db.stock_v){ bulkStock(); save(); }   // one-time top-up so big orders can be filled
-  else if(db.stock_v<2){ resplitStores(); save(); }
-  if(db.stock_v<3){ restockStores(); db.stock_v=3; save(); }   // stores cover open orders + shelf stock
+  if((db.stock_v||0)<4){ leanStock(); save(); }   // one-time: right-size stock to demand (safety stock + EOQ)
+
   db.settings.ssDays ??= 7;
   if(!db.spc){ db.spc=spcSeed(); save(); }   // SPC history: one random sample of 10 per recent completed work order
   if(runPlanning().length) save();           // suggest work orders for anything below its reorder point
