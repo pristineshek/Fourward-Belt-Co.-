@@ -274,8 +274,8 @@ const SHOP_PHOTOS = {
 /* ---------- 1. MODULES ---------- */
 const STAFF=['admin','staff'], ADMIN=['admin'], CUST=['customer'];
 const MODULES = [
-  {group:'Overview',      id:'dashboard',  name:'Dashboard',      r:STAFF},
-  {group:'Overview',      id:'reports',    name:'Reports',        r:STAFF},
+  {group:'Dashboard & Reports', id:'dashboard', name:'Dashboard', r:STAFF},
+  {group:'Dashboard & Reports', id:'reports',   name:'Reports',   r:STAFF},
   {group:'Sales',         id:'pos',        name:'Point of Sale',  r:STAFF},
   {group:'Sales',         id:'pickups',    name:'Sales Orders',   r:STAFF},
   {group:'Sales',         id:'sales',      name:'Sales History',  r:STAFF},
@@ -288,10 +288,10 @@ const MODULES = [
   {group:'Manufacturing', id:'factory',    name:'Smart Factory',  r:STAFF},
   {group:'Manufacturing', id:'production', name:'Work Orders',    r:STAFF},
   {group:'Manufacturing', id:'shopfloor',  name:'Scan Station',   r:STAFF},
-  {group:'Purchasing',    id:'purchasing', name:'Purchasing',     r:STAFF},
-  {group:'Purchasing',    id:'forecast',   name:'Forecasting',    r:STAFF},
-  {group:'Purchasing',    id:'suppliers',  name:'Suppliers',      r:STAFF},
   {group:'Purchasing',    id:'mrp',        name:'MRP',            r:STAFF},
+  {group:'Purchasing',    id:'forecast',   name:'Forecasting',    r:STAFF},
+  {group:'Purchasing',    id:'purchasing', name:'Purchasing',     r:STAFF},
+  {group:'Purchasing',    id:'suppliers',  name:'Suppliers',      r:STAFF},
   {group:'Finance',       id:'financials', name:'Financials',     r:STAFF},
   {group:'Admin',         id:'settings',   name:'Settings',       r:ADMIN},
   {group:'Admin',         id:'users',      name:'Users',          r:ADMIN},
@@ -305,7 +305,7 @@ const MODULES = [
 ];
 /* Sidebar section icons (simple line icons) */
 const NAV_ICON={
-  'Overview':'<path d="M4 4h7v7H4zM13 4h7v4h-7zM13 10h7v10h-7zM4 13h7v7H4z"/>',
+  'Dashboard & Reports':'<path d="M4 4h7v7H4zM13 4h7v4h-7zM13 10h7v10h-7zM4 13h7v7H4z"/>',
   'Sales':'<path d="M3 4h2l2.4 10.2a1 1 0 0 0 1 .8h8.9a1 1 0 0 0 1-.8L20 7H6"/><circle cx="9" cy="19" r="1.4"/><circle cx="17" cy="19" r="1.4"/>',
   'Inventory':'<path d="M3 7l9-4 9 4-9 4-9-4z"/><path d="M3 7v10l9 4 9-4V7"/><path d="M12 11v10"/>',
   'Manufacturing':'<path d="M3 21V10l6 4V10l6 4V5h4v16z"/><path d="M3 21h18"/>',
@@ -582,7 +582,16 @@ dashboard(){
   const {rev,cogs} = totals();
   const low = db.items.filter(i=>totalOnHand(i.sku) < i.reorder);
   const openPO = new Set(db.purchase_orders.filter(p=>p.status==='Sent').map(poNo)).size;
+  const go=(label,sub,js)=>`<button type="button" class="choice" style="text-align:left;line-height:1.35;flex:1 1 30%;min-width:180px" onclick="${js}"><b>${label}</b><br><span style="font-size:11px;opacity:.8">${sub}</span></button>`;
   return `<h1>Dashboard</h1><div class="sub">Every number here is calculated from the data in the system.</div>
+  <div class="card"><div class="option-label" style="margin-top:0">Where to find it</div><div style="display:flex;gap:8px;flex-wrap:wrap">
+    ${go('Reports','Dashboard & Reports → Reports',"location.hash='reports'")}
+    ${go('SPC charts','Smart Factory → SPC tab',"sfTab='spc';location.hash='factory'")}
+    ${go('Supplier payments','Financials → Supplier payments tab',"finTab='payments';location.hash='financials'")}
+    ${go('Forecasting','Purchasing → Forecasting',"location.hash='forecast'")}
+    ${go('Finished-goods planning','MRP → EOQ & Reorder Point tab',"mrpTab='eoq';location.hash='mrp'")}
+    ${go('Upcoming orders','MRP → 4-week view',"mrpTab='plan';location.hash='mrp'")}
+  </div></div>
   <div class="grid g4">
     ${kpi('Net revenue',money(rev))}${kpi('COGS',money(cogs))}
     ${kpi('Gross margin', rev? (((rev-cogs)/rev)*100).toFixed(1)+'%':'—')}
@@ -825,7 +834,7 @@ production(){
           [ 'Labor & overhead','','','','',{n:money((item(sku).conv||0)*q)},{h:`<span class="muted">${money(item(sku).conv||0)}/unit</span>`}],
           [ {h:'<b>Standard cost</b>'},'','','','',{h:`<div style="text-align:right"><b>${money(unitCost(sku)*q)}</b></div>`},{h:`<span class="muted">${money(unitCost(sku))}/unit</span>`}]]));})()}
     <div class="muted" style="font-size:12px;margin-top:6px">Parts come out of Houston once, when the order is released. Finished goods go to the location you pick, at standard cost: parts issued + labor & overhead.</div></div>
-  ${fgPlanCard()}
+  <div class="muted" style="font-size:12px;margin:-4px 0 14px">Planning numbers (safety stock, reorder point, EOQ batch) for finished goods are on <a href="javascript:void 0" onclick="mrpTab='eoq';location.hash='mrp'">MRP → EOQ & Reorder Point</a>. Suggested work orders land in “Waiting for approval” above.</div>
   ${holds.length? `<div class="card"><h2>Quality holds</h2><div class="muted" style="margin-bottom:8px">Units held for rework. Held units can't be sold until they pass.</div>
     <table><tr><th>Work order</th><th>Item</th><th>Station</th><th class="n">Held</th><th>Reason</th><th></th></tr>
     ${holds.map(({w,o})=>`<tr><td>${esc(w.id)}</td><td>${esc(item(w.sku).name)}</td><td>${esc(o.wc)} ${esc(stName(o.wc))}</td><td class="n">${o.hold}</td><td>${esc(o.lastReason||'')}</td>
@@ -842,7 +851,7 @@ production(){
     <div style="max-width:180px"><label>From</label><input type="date" value="${esc(rptFrom)}" onchange="rptFrom=this.value;render()"></div>
     <div style="max-width:180px"><label>To</label><input type="date" value="${esc(rptTo)}" onchange="rptTo=this.value;render()"></div>
     <div class="muted" style="font-size:12px;align-self:center">Work orders created in this range.</div></div>
-    ${list.length? `<div class="tbl-wrap">${table(['WO','Item','Status',{n:'Planned'},{n:'Good'},{n:'Rework'},{n:'Scrap'},'Started','Finished',{n:'Std min'},{n:'Actual min'},{n:'Parts issued'},{n:'Labor & overhead'},{n:'Total cost'},{n:'Cost / good unit'},'On time'],list)}</div>`:'<span class="muted">No work orders in this range.</span>'}
+    ${list.length? `<div class="tbl-wrap">${table(['WO','Item','Status',{n:'Planned'},{n:'Good'},{n:'Rework'},{n:'Scrap'},'Reason codes (rework / scrap)','Started','Finished',{n:'Std min'},{n:'Actual min'},{n:'Parts issued'},{n:'Labor & overhead'},{n:'Total cost'},{n:'Cost / good unit'},'On time'],list)}</div>`:'<span class="muted">No work orders in this range.</span>'}
     <h2 style="margin-top:18px">Quality by reason code</h2>${prodByReason()}
     <div class="muted" style="font-size:12px;margin-top:8px">First-pass yield = good units that never needed rework ÷ units finished or scrapped. Scrap rate = units scrapped ÷ units released. On-time = completed on or before due date ÷ completed orders.</div></div>`;
 },
@@ -994,7 +1003,7 @@ mrp(){
   <div class="card"><h2>Below reorder point</h2>${reorder.length? table(['SKU','Component','Supplier',{n:'On hand'},{n:'Reorder pt'},{n:'Short'},{n:'EOQ order qty'},''],
     reorder.map(r=>{const e=rows.find(x=>x.i.sku===r.i.sku);const q=Math.max(r.need,e?.rec||0);return [r.i.sku,r.i.name,sup(r.i.supplier).name,{n:r.oh},{n:r.i.reorder},{n:r.need},{n:e?.rec??'—'},
       {h:`<button class="sm" onclick="poPrefill={sku:'${r.i.sku}',qty:${q}};location.hash='purchasing'">Order ${q}</button>`}];})):'<span class="muted">No components are below their reorder point.</span>'}</div>`
-  + reviewCard();
+  + fgPlanCard() + reviewCard();
 },
 
 settings(){
@@ -1901,7 +1910,7 @@ function woApprovalCard(){
 }
 function fgPlanCard(){
   const rows=fgPlan(), st=db.settings;
-  return `<div class="card"><h2>Finished-goods planning (EOQ + safety stock)</h2>
+  return `<div class="card"><h2>Finished-goods planning (EOQ + safety stock)</h2><div class="muted" style="font-size:12px;margin:-6px 0 8px">Same method as the components above, applied to the belts and collars Houston builds. When net stock falls below the reorder point, a work order is suggested on <a href="#production">Work Orders</a> for a manager to approve.</div>
     <div class="muted" style="font-size:12px;margin-bottom:8px">Safety stock = daily demand × ${st.ssDays??7} days. Reorder point = daily demand × lead time (${leadDays(rows[0]?.i||{})} build + ${SHIP_DAYS} ship days) + safety stock. EOQ batch uses a ${money(st.orderCost)} setup cost and ${pct(st.holdRate)} holding rate. Net = on hand + open work orders − customer orders.
       <span class="noprint">Safety days: <input type="number" min="0" value="${st.ssDays??7}" style="width:60px" onchange="db.settings.ssDays=Math.max(0,+this.value||0);save();render()"></span></div>
     <div class="tbl-wrap">${table(['Item',{n:'Daily demand'},{n:'Safety stock'},{n:'Reorder point'},{n:'EOQ batch'},{n:'On hand'},{n:'Open WOs'},{n:'Customer orders'},{n:'Net'},'Status'],
@@ -2036,12 +2045,25 @@ function prodMetrics(){
     ontime: done.length? done.filter(w=>w.completed.slice(0,10)<=w.due).length/done.length : null,
     held: db.work_orders.reduce((a,w)=>a+w.ops.reduce((b,o)=>b+o.hold,0),0)};
 }
+/* Reason codes recorded on this work order, from every station end (rework/scrap) and hold disposition */
+function woReasons(w){
+  const m={};
+  w.events.forEach(e=>{ if(!e.why) return; const r=m[e.why]=m[e.why]||{rew:0,scr:0};
+    if(e.e==='end'){ r.rew+=e.rew||0; r.scr+=e.scr||0; } else if(e.e==='hold-scrap') r.scr+=1; });
+  return Object.entries(m).filter(([,v])=>v.rew||v.scr);
+}
+function woReasonHTML(w,rew,scr){
+  const L=woReasons(w);
+  if(!L.length) return rew||scr? '<span style="color:var(--bad);font-size:12px">No code recorded</span>' : '<span class="muted" style="font-size:12px">None (no rework or scrap)</span>';
+  return `<div style="font-size:12px;line-height:1.5;white-space:nowrap">${L.map(([c,v])=>{ const rc=reasonCode(c);
+    return `<span title="${esc(rc?.desc||'')}"><b>${esc(c)}</b> ${esc(rc?.desc||'')}: ${[v.rew?v.rew+' rework':'',v.scr?v.scr+' scrap':''].filter(Boolean).join(', ')}</span>`; }).join('<br>')}</div>`;
+}
 function woReportRows(){
   return db.work_orders.filter(w=>(!rptFrom||w.created>=rptFrom)&&(!rptTo||w.created<=rptTo)).slice().reverse().map(w=>{
     const l=w.ops[w.ops.length-1], good=l.good+l.reworkPassed, scr=w.ops.reduce((a,o)=>a+o.scrap,0), rew=w.ops.reduce((a,o)=>a+o.rework,0);
     const proc=o=>o.good+o.rework+o.scrap, std=w.ops.reduce((a,o)=>a+o.std*proc(o),0), act=w.ops.reduce((a,o)=>a+o.minutes,0);
     const first=w.ops.map(o=>o.start).filter(Boolean).sort()[0];
-    return [w.id,item(w.sku).name,w.status,{n:w.qty},{n:good},{n:rew},{n:scr},fmtTime(first),fmtTime(w.completed),{n:std.toFixed(1)},{n:act.toFixed(1)},
+    return [w.id,item(w.sku).name,w.status,{n:w.qty},{n:good},{n:rew},{n:scr},{h:woReasonHTML(w,rew,scr)},fmtTime(first),fmtTime(w.completed),{n:std.toFixed(1)},{n:act.toFixed(1)},
       {n:money(w.matCost)},{n:money(woConv(w))},{n:money(woCost(w))},{n:good?money(woCost(w)/good):'—'},w.status==='Completed'?(w.completed.slice(0,10)<=w.due?'Yes':'Late'):''];
   });
 }
