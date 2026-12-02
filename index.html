@@ -879,6 +879,7 @@ factory(){
   const tabs=[['floor','Floor view'],['overview','Factory overview'],['balance','Line balance'],['method','Methodology']];
   sfUseFc=true;   // the line always runs on the forecast plan
   const FW=sfFcWeeks(); sfWeek=Math.max(0,Math.min(FW.length-1,sfWeek)); if(sfUseFc) sfScen.demand={...FW[sfWeek].daily};
+  sfScen.stMin=planOn()? staffPlan({...sfScen,stMin:null}).stMin : null;
   const base=capacity(sfBase()), scen=capacity(sfScen);
   const head=`<h1>Smart Factory</h1><div class="sub">Houston assembly line: six stations, mixed models. Engineering standards are proposed in the team's Smart Factory guide<span class="sim">SIMULATED</span></div>
     <div class="subtabs">${tabs.map(([k,l])=>`<button class="${sfTab===k?'on':''}" onclick="sfTab='${k}';render()">${l}</button>`).join('')}</div>`;
@@ -889,7 +890,7 @@ factory(){
         <div style="flex:3"><h2 style="margin:0">Houston assembly line</h2><div class="muted" style="font-size:12px">${c.total} units/day plan (forecast ${wkLab(FW[sfWeek])}: ${fmtN(FW[sfWeek].units)} units ÷ ${db.settings.sfDaysPerWeek||5} days) · ${sfScen.demand.leather} leather / ${sfScen.demand.canvas} canvas / ${sfScen.demand.collar} collars · takt ${c.takt==null?'N/A':c.takt.toFixed(2)+' min'} · live queues from work orders</div></div>
         <div style="flex:2;display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap">${q('sewMachines','Sewing machines')}${q('sewOperators','Sewing operators')}</div></div>
       ${floorSVG(c)}
-      <div class="muted" style="font-size:12px;margin-top:8px">Machines and people are drawn from the scenario (change them with the buttons above). Queue blocks = units waiting at each station on open work orders. A blinking dot means someone has started a job there on the Scan Station. Hover a station for details.</div></div>${sfOutlook(FW)}`;
+      <div class="muted" style="font-size:12px;margin-top:8px">Machines and people are drawn from the scenario (change them with the buttons above). Queue blocks = units waiting at each station on open work orders. A blinking dot means someone has started a job there on the Scan Station. Hover a station for details.</div></div>${targetsCard(c)}${sfOutlook(FW)}`;
   }
   if(sfTab==='overview'){
     const src=sfScen, c=capacity(src);
@@ -898,7 +899,8 @@ factory(){
       ${kpi('Bottleneck',c.total?c.bottleneck.id+' '+c.bottleneck.name:'—')}${kpi('Bottleneck load',c.total?pct(c.bottleneck.util):'—')}
       ${kpi('Units on quality hold',prodMetrics().held)}${kpi('Work in progress',db.work_orders.filter(w=>w.status==='In progress').length+' WOs')}</div>
     <div class="card"><h2>Line flow</h2><div class="flow">${c.st.map((x,i)=>stationCard(x,i)).join('')}</div>
-      <div class="muted" style="font-size:12px;margin-top:10px">Green under 85% · amber 85–100% · red over 100% (display thresholds, not industry rules). Only sewing setups are modeled; other stations' setups aren't scheduled yet.</div></div>
+      <div class="muted" style="font-size:12px;margin-top:10px">Targets: bottleneck ${Math.round(UT().bn*100)}%, other stations ${Math.round(UT().min*100)}–${Math.round(UT().max*100)}%. Green = on target · amber = above target · gray = under ${Math.round(UT().min*100)}% · red = over 100%. Only sewing setups are modeled; other stations' setups aren't scheduled yet.</div></div>
+    ${targetsCard(c)}
     ${c.total? `<div class="card"><h2>Why ${c.bottleneck.id} is the bottleneck</h2>${bottleneckWhy(c,src)}</div>`:''}`;
   }
   if(sfTab==='whatif'){
@@ -1550,6 +1552,36 @@ function stdSet(kind,a,b,v){
 function stdReset(){ delete db.settings.std; save(); applyStd(); flash={text:"Engineering standards reset to the guide's numbers."}; render(); }
 let woForm={sku:'FB-ML-BLK',qty:20,due:'',loc:'HOU'};
 let sfWeek=0, sfUseFc=true;
+/* Utilization targets: bottleneck at 85%, every other station between 70% and 85%.
+   Staffing plan = minutes per day each station must be staffed to hit those targets at the forecast rate. */
+const UT=()=>({bn:0.85,min:0.70,max:0.85,...(db.settings.util||{})});
+const planOn=()=>db.settings.staffPlan!==false;
+function staffPlan(p){
+  const t=UT(), c=capacity({...p,stMin:null}), mid=(t.min+t.max)/2;
+  const bn=c.st.reduce((a,b)=>b.load/b.res>a.load/a.res?b:a), out={}, rows=[];
+  c.st.forEach(x=>{ const per=x.load/x.res, isB=x.id===bn.id, target=isB?t.bn:Math.min(mid,t.bn-0.05);
+    let need=per? Math.ceil(per/target) : 0; const capped=need>p.shift; if(capped) need=p.shift;
+    out[x.id]=need; rows.push({x,per,isB,target,need,capped}); });
+  return {stMin:out,rows,bn:bn.id};
+}
+const withPlan=p=>planOn()? {...p,stMin:staffPlan({...p,stMin:null}).stMin} : {...p,stMin:null};
+function utilClass(u,isB){ const t=UT(); if(!isFinite(u)||u>1) return 'bad'; if(u>(isB?t.bn:t.max)+0.005) return 'warn'; if(u<t.min-0.005) return 'low'; return 'ok'; }
+function utilLabel(k){ return {bad:'Over capacity',warn:'Above target',low:'Under 70% target',ok:'On target'}[k]; }
+function targetsCard(c){
+  const t=UT(), P=staffPlan({...sfScen,stMin:null}), on=planOn(), full=STATIONS.length*sfScen.shift+ (Math.min(sfScen.sewMachines,sfScen.sewOperators)-1)*sfScen.shift;
+  const staffed=P.rows.reduce((a,r)=>a+r.need*r.x.res,0);
+  const inp=(k,l)=>`<div style="max-width:150px"><label>${l}</label><input type="number" min="1" max="100" value="${Math.round(t[k]*100)}" onchange="db.settings.util={...UT(),${k}:Math.max(1,Math.min(100,+this.value||0))/100};save();render()"></div>`;
+  return `<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><h2 style="margin:0">Utilization targets & staffing plan</h2>
+      <label style="display:flex;gap:6px;align-items:center;margin:0;font-weight:400"><input type="checkbox" style="width:auto" ${on?'checked':''} onchange="db.settings.staffPlan=this.checked;save();render()"> Apply staffing plan to the line</label></div>
+    <div class="row" style="margin:10px 0">${inp('bn','Bottleneck target %')}${inp('min','Other stations min %')}${inp('max','Other stations max %')}</div>
+    <div class="muted" style="font-size:12px;margin-bottom:8px">At the forecast rate a full ${sfScen.shift}-minute shift leaves every station under-used. The plan staffs each station only as many minutes as it needs: the bottleneck (${P.bn}) to ${Math.round(t.bn*100)}%, the others to about ${Math.round(Math.min((t.min+t.max)/2,t.bn-0.05)*100)}% (inside ${Math.round(t.min*100)}–${Math.round(t.max*100)}% and below the bottleneck). Minutes are rounded up to the next whole minute. Freed hours can go to other work (kitting ahead, cycle counts, rework, training).</div>
+    <div class="tbl-wrap">${table(['Station',{n:'Work needed (min/day)'},{n:'Full shift'},{n:'Util. on full shift'},{n:'Staff for (min/day)'},{n:'≈ hours'},{n:'Planned util.'},'Status'],
+      P.rows.map(r=>{ const u=r.need? r.per/r.need : 0, k=r.per?utilClass(u,r.isB):'low';
+        return [{h:`${r.x.id} ${esc(r.x.name)}${r.isB?' <span class="pill bad" style="font-size:10px">Bottleneck</span>':''}${r.x.res>1?` <span class="muted" style="font-size:11px">· ${r.x.res} lines</span>`:''}`},{n:r.per.toFixed(1)},{n:sfScen.shift},{n:pct(r.per/sfScen.shift)},
+          {n:r.need},{n:(r.need/60).toFixed(1)},{h:`<div style="text-align:right;font-weight:600">${r.per?pct(u):'—'}</div>`},
+          {h:r.capped?'<span class="pill bad">Needs more than a shift: add overtime or a sewing line</span>':`<span class="pill ${k==='low'?'warn':k}">${utilLabel(k)}</span>`}]; }))}</div>
+    <div style="margin-top:8px;font-size:13px">Staffed time: <b>${fmtN(staffed)}</b> of ${fmtN(full)} min/day (${(staffed/60).toFixed(1)} of ${(full/60).toFixed(1)} labor hours) · about ${money((full-staffed)/60*LABOR_RATE)}/day of labor freed for other work.</div></div>`;
+}
 /* Forecast → line rate: each week's forecast units by family ÷ working days per week */
 function sfFcWeeks(){
   const P=fcPlan(), dpw=db.settings.sfDaysPerWeek||5;
@@ -1571,13 +1603,13 @@ function sfWeekPicker(W){
 function sfOutlook(W){
   const dpw=db.settings.sfDaysPerWeek||5;
   return `<div class="card"><h2>Weekly outlook to the end of the forecast (${W.length} weeks)</h2>
-    <div class="muted" style="font-size:12px;margin-bottom:8px">Daily plan = that week's forecast units ÷ ${dpw} working days. Takt and loads use this line's current machines, operators, shift and changeovers. Click a week to show it on the floor.</div>
+    <div class="muted" style="font-size:12px;margin-bottom:8px">Daily plan = that week's forecast units ÷ ${dpw} working days. Takt and loads use this line's current machines, operators, shift and changeovers${planOn()?', with each week staffed to the utilization targets':''}. Click a week to show it on the floor.</div>
     <div class="tbl-wrap"><table><tr><th>Week</th><th class="n">Forecast units</th><th class="n">Leather/day</th><th class="n">Canvas/day</th><th class="n">Collars/day</th><th class="n">Units/day</th><th class="n">Takt</th><th>Bottleneck</th><th class="n">Load</th><th>Status</th></tr>
-    ${W.map(w=>{ const c=capacity({...sfScen,demand:w.daily}), u=c.total? c.bottleneck.util : 0, over=u>1, tight=u>0.85;
+    ${W.map(w=>{ const c=capacity(withPlan({...sfScen,demand:w.daily})), u=c.total? c.bottleneck.util : 0, over=u>1, tight=u>UT().bn+0.005;
       return `<tr style="cursor:pointer;${sfUseFc&&sfWeek===w.k?'background:var(--brown-soft)':''}" onclick="sfUseFc=true;sfWeek=${w.k};sfTab='floor';render();window.scrollTo({top:0,behavior:'smooth'})">
         <td>${wkLab(w)}${w.k===0?' <span class="pill info">This week</span>':''}</td><td class="n">${fmtN(w.units)}</td>${FAMS.map(f=>`<td class="n">${w.daily[f]}</td>`).join('')}<td class="n"><b>${c.total}</b></td>
         <td class="n">${c.takt==null?'—':c.takt.toFixed(2)+' min'}</td><td>${c.total?esc(c.bottleneck.id+' '+c.bottleneck.name):'—'}</td><td class="n" style="color:${over?'var(--bad)':tight?'var(--warn)':'inherit'}">${c.total?pct(u):'—'}</td>
-        <td>${!c.total?'<span class="pill info">No demand</span>':over?`<span class="pill bad">Over capacity</span><div class="muted" style="font-size:11px">Add a sewing machine/operator or overtime</div>`:tight?'<span class="pill warn">Tight</span>':'<span class="pill ok">OK</span>'}</td></tr>`; }).join('')}</table></div></div>`;
+        <td>${!c.total?'<span class="pill info">No demand</span>':over?`<span class="pill bad">Over capacity</span><div class="muted" style="font-size:11px">Add a sewing machine/operator or overtime</div>`:tight?'<span class="pill warn">Above 85% target</span>':planOn()?`<span class="pill ok">On target</span><div class="muted" style="font-size:11px">${(c.st.reduce((a,x)=>a+x.avail,0)/60).toFixed(1)} labor h/day</div>`:'<span class="pill ok">OK</span>'}</td></tr>`; }).join('')}</table></div></div>`;
 }
 let sfTab='floor', sfSource='fc', sfScen=JSON.parse(JSON.stringify(SF_BASE)), sf={station:'',wo:''}, rptFrom='', rptTo='';
 const sfBase=()=>JSON.parse(JSON.stringify(SF_BASE));
@@ -1596,7 +1628,7 @@ function capacity(p){
   const st=STATIONS.map(s=>{
     const run=FAMS.reduce((a,f)=>a+((+D[f]||0)/y)*(ROUTING_STD[f][s.id]||0),0);
     const res=s.id==='S3'? Math.min(p.sewMachines,p.sewOperators) : 1;
-    const avail=(p.shift+p.overtime)*res, setup=s.id==='S3'? p.s3Setups*p.s3SetupMin : 0;
+    const avail=((p.stMin?.[s.id]??p.shift)+p.overtime)*res, setup=s.id==='S3'? p.s3Setups*p.s3SetupMin : 0;
     const perFam=Object.fromEntries(FAMS.map(f=>[f,total?((+D[f]||0)/y)*(ROUTING_STD[f][s.id]||0)/total/res:0]));
     return {...s,run,setup,avail,res,load:run+setup,util:avail?(run+setup)/avail:Infinity,spare:avail-run-setup,perFam,collarSkip:s.id==='S4'};
   });
@@ -1639,7 +1671,7 @@ function floorSVG(c){
   const held=db.work_orders.reduce((a,w)=>a+w.ops.reduce((b,o)=>b+o.hold,0),0), scrap=db.work_orders.reduce((a,w)=>a+w.ops.reduce((b,o)=>b+o.scrap,0),0);
   const rm=db.items.filter(i=>i.type==='Component').reduce((a,i)=>a+(i.unit==='ea'?onHand(i.sku,'HOU'):0),0);
   const fg=db.items.filter(i=>i.type==='Finished').reduce((a,i)=>a+onHand(i.sku,'HOU'),0);
-  const col=u=>u>1?'#9B3B26':u>=.85?'#C89B2C':'#5E6B2F';
+  const col=u=>({bad:'#9B3B26',warn:'#C89B2C',low:'#8A8A86',ok:'#5E6B2F'})[utilClass(u,false)];
   let g=`<defs><marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#6F6458"/></marker></defs>`;
   // conveyor
   g+=`<line x1="70" x2="${W-70}" y1="${yLine}" y2="${yLine}" stroke="#E4DCCB" stroke-width="14" stroke-linecap="round"/>
@@ -1691,7 +1723,7 @@ function floorSVG(c){
   return `<svg class="floor" viewBox="0 0 ${W} ${H}" role="img" aria-label="Factory floor view">${g}</svg>`;
 }
 function stationCard(x,i){
-  const cls=x.util>1?'red':x.util>=.85?'amber':'';
+  const k=utilClass(x.util,false), cls=k==='bad'?'red':k==='warn'?'amber':'';
   const here=db.work_orders.filter(w=>w.ops.some(o=>o.wc===x.id&&o.status==='Running')).map(w=>w.id);
   const queue=db.work_orders.reduce((a,w)=>a+w.ops.filter(o=>o.wc===x.id).reduce((b,o)=>b+opAvailable(o),0),0);
   return (i?'<div class="arrow">→</div>':'')+`<div class="st ${cls}"><div class="id">${x.id}${x.res>1?` · ${x.res} lines`:''}</div><div class="nm">${esc(x.name)}</div>
